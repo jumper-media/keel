@@ -39,6 +39,32 @@ const COMMAND_WAIT: std::time::Duration = std::time::Duration::from_secs(60);
 /// A push runs the repository's `pre-push` hook — often the whole test suite — and a first push of
 /// a large branch on a slow uplink takes minutes. Sixty seconds killed both every time, so the pull
 /// request could never open; this is still a ceiling, so the wait still ends.
+/// The longest title GitHub takes for a pull request, in characters.
+pub(crate) const TITLE_LIMIT: usize = 256;
+
+/// A title GitHub will refuse, said before anything is pushed: `gh` only says so after the
+/// branch is already on the remote, which left a pushed branch and no pull request.
+fn title_fits(title: &str) -> Result<(), String> {
+    let length = title.chars().count();
+    if length > TITLE_LIMIT {
+        return Err(format!(
+            "The title is {length} characters and GitHub allows {TITLE_LIMIT}. Shorten it, then open the pull request again. Nothing was pushed."
+        ));
+    }
+    Ok(())
+}
+
+/// What a rejected push means, in place of git's own hints (`use 'git pull' before pushing
+/// again`), which name a command the person did not run and cannot run from here.
+fn push_refused(why: String, branch: &str) -> String {
+    if why.contains("non-fast-forward") || why.contains("fetch first") {
+        return format!(
+            "GitHub's copy of `{branch}` has commits this checkout does not, so nothing was pushed. Bring them into the branch (ask the agent to pull and rebase onto origin/{branch}), then open the pull request again."
+        );
+    }
+    why
+}
+
 const PUSH_WAIT: std::time::Duration = std::time::Duration::from_secs(15 * 60);
 
 pub(super) fn command(repo: &Utf8Path, program: &str, args: &[String]) -> Result<String, String> {
@@ -168,7 +194,8 @@ fn push(
             "origin".into(),
             format!("{}:refs/heads/{}", target.sha, target.branch),
         ],
-    )?;
+    )
+    .map_err(|why| push_refused(why, &target.branch))?;
     target::unchanged(repo, target)
 }
 
@@ -180,6 +207,7 @@ pub(super) fn publish(
     run: &mut impl FnMut(&str, &[String]) -> Result<String, String>,
     say: &mut impl FnMut(&str),
 ) -> Result<Opened, String> {
+    title_fits(&query.title)?;
     say("Checking for an existing pull request…");
     if let Some(existing) = lookup(target, repository, run)? {
         // Only a pull request this branch is strictly ahead of is added to. One at this commit

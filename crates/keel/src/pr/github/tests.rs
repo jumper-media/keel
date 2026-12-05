@@ -376,3 +376,55 @@ fn a_remote_advance_during_creation_reports_the_hosting_head_not_the_requested_c
     assert_ne!(opened.head, target.sha);
     assert_eq!(opened.head, "f".repeat(40));
 }
+
+/// GitHub refuses a title past 256 characters only after the branch is pushed, so it is refused
+/// here first, with nothing run at all.
+#[test]
+fn a_title_github_would_refuse_is_refused_before_anything_is_pushed() {
+    let (_dir, root, target, mut query) = repository();
+    query.title = "x".repeat(TITLE_LIMIT + 1);
+    let mut calls = 0;
+    let error = publish(
+        &root,
+        &target,
+        &hosting(),
+        &query,
+        &mut |_, _| {
+            calls += 1;
+            Ok("[]".into())
+        },
+        &mut |_| {},
+    )
+    .err()
+    .unwrap();
+    assert!(error.contains("257 characters") && error.contains("Nothing was pushed"));
+    assert_eq!(calls, 0);
+    query.title = "é".repeat(TITLE_LIMIT);
+    assert!(title_fits(&query.title).is_ok());
+}
+
+/// A push the remote rejects for being behind says what happened and what to do, not git's hints.
+#[test]
+fn a_push_behind_the_remote_branch_is_said_in_plain_words() {
+    let (_dir, root, target, query) = repository();
+    let error = publish(
+        &root,
+        &target,
+        &hosting(),
+        &query,
+        &mut |program, args| {
+            if program == "git" && args[0] == "push" {
+                return Err("git failed: ! [rejected] abc -> feature (non-fast-forward)\nhint: use 'git pull' before pushing again".into());
+            }
+            if program == "git" {
+                return Ok(String::new());
+            }
+            Ok("[]".into())
+        },
+        &mut |_| {},
+    )
+    .err()
+    .unwrap();
+    assert!(error.contains("GitHub's copy of `feature` has commits this checkout does not"));
+    assert!(!error.contains("hint:"));
+}

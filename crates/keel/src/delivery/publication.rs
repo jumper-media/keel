@@ -62,7 +62,8 @@ impl Service {
             })
             .unwrap_or("Project checks: not recorded\n".into());
         let form = PrForm {
-            title: record.title.clone(),
+            // A task's title can be a whole prompt; the form starts with one GitHub will take.
+            title: record.title.chars().take(crate::pr::TITLE_LIMIT).collect(),
             body: format!(
                 "{source}## Verification\n\n{proof}\nAdvisory review is separate from project checks.\nUnresolved corrections: {}\n",
                 record

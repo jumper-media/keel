@@ -46,7 +46,9 @@ pub(crate) async fn publish(
     let _held = crate::serve::in_blocking(move || {
         crate::tasks::guard(&s.repo(), &intent.owner.lane, &r)?;
         let key = format!("keel:pr:{r}");
-        let token = s.reserve_checkout(&key, &r)?;
+        let token = s
+            .reserve_checkout(&key, &r)
+            .map_err(crate::checkout_activity::for_pr)?;
         Ok::<_, String>(Held::new(s, key, token))
     })
     .await?;

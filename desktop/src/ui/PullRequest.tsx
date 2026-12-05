@@ -4,7 +4,7 @@ import { useStore } from "../store";
 import { openPullRequest, reviewForm, startReview, updateReviewForm, usePrRun, useReview } from "../prereview";
 import { formPresentation } from "../prereview";
 import { PreReview } from "./PreReview";
-import { useDelivery,observedTask } from "../delivery";
+import { PR_TITLE_LIMIT, useDelivery,observedTask } from "../delivery";
 import { DeliveryPublication } from "./DeliveryPublication";
 
 /** Review is advisory and separate from opening; both actions preserve the person's current form. */
@@ -20,7 +20,7 @@ function LegacyPullRequest({ ep, wt, lane }: { ep: Endpoint; wt?: string; lane: 
   const form = snapshot?.form ?? reviewForm(lane, wt);
   return <section className="pr-workflow" aria-label="Pull request">
     <div className="pr-target"><strong>{branch} → {base}</strong>{review?.sha && <span className="small muted">Reviewed commit {review.sha.slice(0, 7)}</span>}</div>
-    <label className="small">Pull request title<input className="field" value={form.title} onChange={(e) => updateReviewForm(lane, ep, wt, { title: e.target.value })} placeholder="From commits when left empty" aria-label="Pull request title" /></label>
+    <label className="small">Pull request title<input className="field" maxLength={PR_TITLE_LIMIT} value={form.title} onChange={(e) => updateReviewForm(lane, ep, wt, { title: e.target.value })} placeholder="From commits when left empty" aria-label="Pull request title" /></label>
     <label className="small pr-draft"><input type="checkbox" checked={form.draft} onChange={(e) => updateReviewForm(lane, ep, wt, { draft: e.target.checked })} /> Open as a draft</label>
     <p className="small muted">Reviews run locally using Claude Code. Claude Code must be installed and signed in, including for Codex, Antigravity and OpenCode lanes.</p>
     <p className="small muted">Reviewing does not open a pull request. You choose when to open it using GitHub CLI (gh).</p>

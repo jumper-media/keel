@@ -350,7 +350,7 @@ impl AppState {
             t.checkout == checkout && (exclusive || t.exclusive || (writes && t.writes))
         }) {
             if exclusive || turn.exclusive {
-                return Err("An agent or Git operation is using this checkout. Wait for it to finish or stop its turn before switching.".into());
+                return Err(crate::checkout_activity::BUSY.into());
             }
             // Who holds it changes what the person can do about it: a lane can be finished, a
             // terminal session goes idle on its own.

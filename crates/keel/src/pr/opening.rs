@@ -46,7 +46,9 @@ async fn open(
     let (s, r) = (state.clone(), repo.clone());
     let _held = tokio::task::spawn_blocking(move || {
         let key = format!("keel:pr:{r}");
-        let token = s.reserve_checkout(&key, &r)?;
+        let token = s
+            .reserve_checkout(&key, &r)
+            .map_err(crate::checkout_activity::for_pr)?;
         Ok::<_, String>(Held::new(s, key, token))
     })
     .await
