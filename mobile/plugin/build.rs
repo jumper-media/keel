@@ -1,5 +1,5 @@
 // Declares the plugin's commands and where its native code is, for Tauri's mobile build.
-const COMMANDS: &[&str] = &["register", "clear", "opened"];
+const COMMANDS: &[&str] = &["register", "clear", "opened", "product", "purchase", "restore"];
 
 fn main() {
     tauri_plugin::Builder::new(COMMANDS)

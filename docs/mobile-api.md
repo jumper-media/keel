@@ -73,6 +73,19 @@ curl http://100.64.0.7:7787/api/projects -H "authorization: Bearer $TOKEN"
 Only projects open in the desktop app are listed. The id is stable for a project's folder and
 says nothing about where it is.
 
+### The account and its 4G plan
+
+```sh
+curl http://100.64.0.7:7787/api/account/plan -H "authorization: Bearer $TOKEN"
+# {"login":"mo","plan":"none","apple":false,"apple_account":"11111111-1111-4111-8111-111111111111"}
+```
+
+The Oya Factory account the computer is signed in to, and whether its 4G plan is on: what the
+phone app needs to sell the plan as an App Store subscription for that account. `apple_account`
+is the purchase's `appAccountToken`; oyafactory.com reads every purchase back from Apple and
+records it only on the account that token names. `null` when the computer is signed in with no
+Oya Factory account, or oyafactory.com did not answer.
+
 ### A project's API
 
 `/p/<id>/<path>` is that project's daemon: the same API the desktop window uses, with the same

@@ -1,7 +1,10 @@
 // Notifications on iPhone: permission, Apple's device token, and the lane a tapped
-// notification was about. Tauri's app delegate does not pass the device token on, so the
+// notification was about. And the 4G plan as an App Store subscription: its price, buying it for
+// the account the paired computer is signed in to, and restoring it; every purchase is reported
+// to oyafactory.com, which reads it back from Apple before it counts. Tauri's app delegate does not pass the device token on, so the
 // two delegate methods are added to whatever class is the app's delegate at load.
 import ObjectiveC
+import StoreKit
 import Tauri
 import UIKit
 import UserNotifications
@@ -23,6 +26,95 @@ class OyaPlugin: Plugin, UNUserNotificationCenterDelegate {
     OyaPlugin.shared = self
     UNUserNotificationCenter.current().delegate = self
     addTokenMethods()
+    // Renewals, purchases finished after the app was closed, and ones approved later (Ask to
+    // Buy) arrive here: each is reported and finished, or StoreKit offers it again forever.
+    Task.detached {
+      for await update in Transaction.updates {
+        if case .verified(let transaction) = update {
+          _ = await OyaPlugin.report(transaction.id)
+          await transaction.finish()
+        }
+      }
+    }
+  }
+
+  /// Where a purchase is reported: oyafactory.com reads it back from Apple, so this proves nothing
+  /// by itself and needs no credential.
+  private static let claimURL = URL(string: "https://oyafactory.com/api/apple/claim")!
+
+  /// Tell oyafactory.com about a transaction. True when it recorded it on an account.
+  static func report(_ id: UInt64) async -> Bool {
+    var request = URLRequest(url: claimURL, timeoutInterval: 15)
+    request.httpMethod = "POST"
+    request.setValue("application/json", forHTTPHeaderField: "content-type")
+    request.httpBody = try? JSONSerialization.data(withJSONObject: ["transactionId": String(id)])
+    guard let (data, response) = try? await URLSession.shared.data(for: request),
+      (response as? HTTPURLResponse)?.statusCode == 200,
+      let body = try? JSONSerialization.jsonObject(with: data) as? [String: Any]
+    else { return false }
+    return body["result"] as? String == "recorded"
+  }
+
+  /// The plan's price and period as the App Store shows them here: `{id, price, period}`.
+  @objc public func product(_ invoke: Invoke) {
+    struct Args: Decodable { let id: String }
+    guard let args = try? invoke.parseArgs(Args.self) else { return invoke.reject("No product.") }
+    Task {
+      guard let product = try? await Product.products(for: [args.id]).first else {
+        return invoke.reject("The App Store didn't answer.")
+      }
+      let unit = product.subscription?.subscriptionPeriod.unit
+      invoke.resolve(["id": product.id, "price": product.displayPrice, "period": unit == .year ? "year" : "month"])
+    }
+  }
+
+  /// Buy the plan for the account `account` (its purchase token, from the computer). Answers
+  /// `{state}`: `bought` (with `recorded`: whether oyafactory.com took it yet), `cancelled`,
+  /// or `pending` (waiting on Ask to Buy or the bank).
+  @objc public func purchase(_ invoke: Invoke) {
+    struct Args: Decodable { let id: String; let account: String }
+    guard let args = try? invoke.parseArgs(Args.self), let token = UUID(uuidString: args.account) else {
+      return invoke.reject("No account to buy for.")
+    }
+    Task {
+      do {
+        guard let product = try await Product.products(for: [args.id]).first else {
+          return invoke.reject("The App Store didn't answer.")
+        }
+        switch try await product.purchase(options: [.appAccountToken(token)]) {
+        case .success(.verified(let transaction)):
+          let recorded = await OyaPlugin.report(transaction.id)
+          await transaction.finish()
+          invoke.resolve(["state": "bought", "recorded": recorded])
+        case .success(.unverified):
+          invoke.reject("The App Store couldn't confirm the purchase.")
+        case .userCancelled:
+          invoke.resolve(["state": "cancelled"])
+        case .pending:
+          invoke.resolve(["state": "pending"])
+        @unknown default:
+          invoke.reject("The purchase didn't go through.")
+        }
+      } catch {
+        invoke.reject("The purchase didn't go through.")
+      }
+    }
+  }
+
+  /// Ask the App Store for this Apple ID's purchases and report each live one again.
+  /// Answers `{found}`: how many were found.
+  @objc public func restore(_ invoke: Invoke) {
+    Task {
+      try? await AppStore.sync()
+      var found = 0
+      for await entitlement in Transaction.currentEntitlements {
+        if case .verified(let transaction) = entitlement {
+          found += 1
+          _ = await OyaPlugin.report(transaction.id)
+        }
+      }
+      invoke.resolve(["found": found])
+    }
   }
 
   /// Ask to notify, register with Apple, and answer with the token: `{platform, token, sandbox}`.

@@ -32,6 +32,9 @@ export const TOKEN_PREFIX = "oyf_";
 /** How long a browser has to carry a code back to the computer that asked. */
 const CODE_MS = 5 * 60_000;
 
+/** The account an App Store purchase was made for: its `appAccountToken`, as Apple reports it. */
+export const byApple = (env: Env, uuid: string) => env.DB.prepare("SELECT * FROM accounts WHERE apple_uuid = ?").bind(uuid.toLowerCase()).first<Account>();
+
 export const byId = (env: Env, id: string) => env.DB.prepare("SELECT * FROM accounts WHERE id = ?").bind(id).first<Account>();
 
 /** The account a GitHub user signs in as, made the first time. The login follows renames. */

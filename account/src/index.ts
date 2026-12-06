@@ -5,6 +5,7 @@ import type { Env } from "./env";
 import * as accounts from "./accounts";
 import * as github from "./github";
 import * as stripe from "./stripe";
+import * as apple from "./apple";
 import { entitled } from "./entitled";
 import { accountPage, connectPage, failed, failing, signedOutPage } from "./pages";
 import { signedIn, signOut } from "./session";
@@ -99,7 +100,9 @@ const ROUTES: Record<string, Handler> = {
     if (!who) return said("Not a computer's key, or it was removed.", UNAUTHORIZED);
     const rows = await accounts.entitlements(env, who.id);
     const live = rows.filter((row) => row.paid_until > Date.now());
-    return json({ login: who.login, plan: entitled(rows) ? "4g" : "none", apple: live.some((row) => row.source === "apple") });
+    // `apple_account` is what an App Store purchase for this account carries as its
+    // appAccountToken: the phone gets it from its computer, which holds this token.
+    return json({ login: who.login, plan: entitled(rows) ? "4g" : "none", apple: live.some((row) => row.source === "apple"), apple_account: who.apple_uuid });
   },
   "DELETE /api/token": async (request, env) => {
     await accounts.dropToken(env, bearer(request));
@@ -119,6 +122,20 @@ const ROUTES: Record<string, Handler> = {
   "POST /api/portal": changing(async (_request, env, who) => {
     return stripe.portal(env, who).then((to) => redirect(to), () => page(failed("Stripe didn’t answer. Try again in a minute."), BAD_GATEWAY));
   }),
+  "POST /api/apple/claim": async (request, env) => {
+    if (!apple.configured(env)) return said("The App Store isn't connected yet.", CONFLICT);
+    if (env.CLAIMS && !(await env.CLAIMS.limit({ key: claimant(request) })).success) return said("Too many tries.", TOO_MANY);
+    const { transactionId } = (await request.json().catch(() => ({}))) as { transactionId?: unknown };
+    if (typeof transactionId !== "string" || !/^\d{1,32}$/.test(transactionId)) return said("Not a transaction.", BAD_REQUEST);
+    return apple.claim(env, transactionId).then((result) => json({ result }), () => said("The App Store didn't answer. Try again.", BAD_GATEWAY));
+  },
+  "POST /api/apple/notify": async (request, env) => {
+    if (!apple.configured(env)) return said("The App Store isn't connected yet.", CONFLICT);
+    const { signedPayload } = (await request.json().catch(() => ({}))) as { signedPayload?: unknown };
+    if (typeof signedPayload !== "string") return said("Not a notification.", BAD_REQUEST);
+    // A failure is Apple's cue to send it again, which is safe: it is read back from Apple.
+    return json({ result: await apple.notify(env, signedPayload) });
+  },
   "POST /api/stripe/webhook": async (request, env) => {
     const raw = await request.text();
     if (!(await stripe.signed(env, raw, request.headers.get("stripe-signature") ?? ""))) return said("Not signed by Stripe.", BAD_REQUEST);

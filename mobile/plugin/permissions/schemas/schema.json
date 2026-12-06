@@ -319,6 +319,30 @@
           "markdownDescription": "Denies the opened command without any pre-configured scope."
         },
         {
+          "description": "Enables the product command without any pre-configured scope.",
+          "type": "string",
+          "const": "allow-product",
+          "markdownDescription": "Enables the product command without any pre-configured scope."
+        },
+        {
+          "description": "Denies the product command without any pre-configured scope.",
+          "type": "string",
+          "const": "deny-product",
+          "markdownDescription": "Denies the product command without any pre-configured scope."
+        },
+        {
+          "description": "Enables the purchase command without any pre-configured scope.",
+          "type": "string",
+          "const": "allow-purchase",
+          "markdownDescription": "Enables the purchase command without any pre-configured scope."
+        },
+        {
+          "description": "Denies the purchase command without any pre-configured scope.",
+          "type": "string",
+          "const": "deny-purchase",
+          "markdownDescription": "Denies the purchase command without any pre-configured scope."
+        },
+        {
           "description": "Enables the register command without any pre-configured scope.",
           "type": "string",
           "const": "allow-register",
@@ -331,10 +355,22 @@
           "markdownDescription": "Denies the register command without any pre-configured scope."
         },
         {
-          "description": "Register for notifications, clear a lane's, and read which one was tapped.\n#### This default permission set includes:\n\n- `allow-register`\n- `allow-clear`\n- `allow-opened`",
+          "description": "Enables the restore command without any pre-configured scope.",
+          "type": "string",
+          "const": "allow-restore",
+          "markdownDescription": "Enables the restore command without any pre-configured scope."
+        },
+        {
+          "description": "Denies the restore command without any pre-configured scope.",
+          "type": "string",
+          "const": "deny-restore",
+          "markdownDescription": "Denies the restore command without any pre-configured scope."
+        },
+        {
+          "description": "Notifications, the tapped lane, and buying the 4G plan in the App Store.\n#### This default permission set includes:\n\n- `allow-register`\n- `allow-clear`\n- `allow-opened`\n- `allow-product`\n- `allow-purchase`\n- `allow-restore`",
           "type": "string",
           "const": "default",
-          "markdownDescription": "Register for notifications, clear a lane's, and read which one was tapped.\n#### This default permission set includes:\n\n- `allow-register`\n- `allow-clear`\n- `allow-opened`"
+          "markdownDescription": "Notifications, the tapped lane, and buying the 4G plan in the App Store.\n#### This default permission set includes:\n\n- `allow-register`\n- `allow-clear`\n- `allow-opened`\n- `allow-product`\n- `allow-purchase`\n- `allow-restore`"
         }
       ]
     }

@@ -12,13 +12,13 @@
   "compatibility_date": "2025-09-01",
   // No invocation log: a request to /api/whoami carries a computer's key in a header.
   "observability": { "enabled": true, "logs": { "invocation_logs": false } },
-  "vars": { "ORIGIN": "https://oyafactory.test", "SELLING": "true", "SUPABASE_URL": "https://supabase.test", "SUPABASE_PUBLISHABLE_KEY": "sb_publishable_test" },
+  "vars": { "ORIGIN": "https://oyafactory.test", "SELLING": "true", "APPLE_BUNDLE_ID": "ai.oya.factory.mobile", "APPLE_PRODUCT": "ai.oya.factory.4g.monthly", "SUPABASE_URL": "https://supabase.test", "SUPABASE_PUBLISHABLE_KEY": "sb_publishable_test" },
   "d1_databases": [{ "binding": "DB", "database_name": "oya-factory-account-local", "database_id": "local", "migrations_dir": "migrations" }],
   "env": {
     "dev": {
       "name": "oya-factory-account-dev",
       "workers_dev": true,
-      "vars": { "ORIGIN": "https://oya-factory-account-dev.mk-c73.workers.dev", "SELLING": "false", "SUPABASE_URL": "https://ygwwaxvkzejzzfqudlqn.supabase.co", "SUPABASE_PUBLISHABLE_KEY": "sb_publishable_Vjt_s59eZQp-KHZ6W35ftw_kucTTL1u" },
+      "vars": { "ORIGIN": "https://oya-factory-account-dev.mk-c73.workers.dev", "SELLING": "false", "APPLE_BUNDLE_ID": "ai.oya.factory.mobile", "APPLE_PRODUCT": "ai.oya.factory.4g.monthly", "SUPABASE_URL": "https://ygwwaxvkzejzzfqudlqn.supabase.co", "SUPABASE_PUBLISHABLE_KEY": "sb_publishable_Vjt_s59eZQp-KHZ6W35ftw_kucTTL1u" },
       "d1_databases": [{ "binding": "DB", "database_name": "oya-factory-account-dev", "database_id": "ae548847-b313-48a3-8de6-b280e435c9fe", "migrations_dir": "migrations" }],
       "ratelimits": [{ "name": "CLAIMS", "namespace_id": "7788001", "simple": { "limit": 20, "period": 60 } }, { "name": "ACTIONS", "namespace_id": "7788011", "simple": { "limit": 30, "period": 60 } }]
     },
@@ -30,7 +30,7 @@
         { "pattern": "oyafactory.com/auth/*", "zone_name": "oyafactory.com" },
         { "pattern": "oyafactory.com/api/*", "zone_name": "oyafactory.com" }
       ],
-      "vars": { "ORIGIN": "https://oyafactory.com", "SELLING": "true", "SUPABASE_URL": "https://ygwwaxvkzejzzfqudlqn.supabase.co", "SUPABASE_PUBLISHABLE_KEY": "sb_publishable_Vjt_s59eZQp-KHZ6W35ftw_kucTTL1u" },
+      "vars": { "ORIGIN": "https://oyafactory.com", "SELLING": "true", "APPLE_BUNDLE_ID": "ai.oya.factory.mobile", "APPLE_PRODUCT": "ai.oya.factory.4g.monthly", "SUPABASE_URL": "https://ygwwaxvkzejzzfqudlqn.supabase.co", "SUPABASE_PUBLISHABLE_KEY": "sb_publishable_Vjt_s59eZQp-KHZ6W35ftw_kucTTL1u" },
       "d1_databases": [{ "binding": "DB", "database_name": "oya-factory-account", "database_id": "6a87a96d-1776-406a-a54a-06f42d178cc2", "migrations_dir": "migrations" }],
       "ratelimits": [{ "name": "CLAIMS", "namespace_id": "7788002", "simple": { "limit": 20, "period": 60 } }, { "name": "ACTIONS", "namespace_id": "7788012", "simple": { "limit": 30, "period": 60 } }]
     }

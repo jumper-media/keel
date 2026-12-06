@@ -429,6 +429,41 @@ async fn claim(code: &str) -> Result<Stored, &'static str> {
     })
 }
 
+/// What a paired phone needs to buy the plan for this computer's account in the App Store: who
+/// is signed in, whether the plan is on, and the account's purchase token (`apple_account`), which
+/// an App Store purchase carries so oyafactory.com can tell whose it is. Nothing when nobody is
+/// signed in with an Oya Factory account, or oyafactory.com does not answer.
+pub async fn for_phone(key: Option<String>) -> Option<serde_json::Value> {
+    // no-blocking: one bounded request to oyafactory.com, awaited.
+    for_phone_at(&base(), key).await
+}
+
+async fn for_phone_at(base: &str, key: Option<String>) -> Option<serde_json::Value> {
+    let key = key.filter(|key| key.starts_with("oyf_"))?;
+    let client = reqwest::Client::builder()
+        .redirect(reqwest::redirect::Policy::none())
+        .timeout(ASK)
+        .build()
+        .ok()?;
+    let answer = client
+        .get(format!("{base}/api/whoami"))
+        .bearer_auth(key)
+        .send()
+        .await
+        .ok()?;
+    if !answer.status().is_success() {
+        return None;
+    }
+    let who: serde_json::Value = answer.json().await.ok()?;
+    // Only what the phone uses: never the token, and nothing a later field might add.
+    Some(serde_json::json!({
+        "login": who["login"],
+        "plan": who["plan"],
+        "apple": who["apple"],
+        "apple_account": who["apple_account"],
+    }))
+}
+
 /// Ask oyafactory.com to revoke a token this computer is letting go of. Best effort and bounded:
 /// signing out has already happened here whatever it answers, and an older oyabrowser.com key
 /// is not this server's to revoke.
@@ -571,5 +606,36 @@ mod tests {
         let ended = shown.wait_for(|s| s.state == "signed-out").await.unwrap();
         assert_eq!(ended.error, Some("timed-out"));
         assert!(account.key().borrow().is_none());
+    }
+
+    /// A phone is told whose account this computer holds and its purchase token, and nothing
+    /// else oyafactory.com says; with no Oya Factory account, or no answer, it is told nothing.
+    #[tokio::test]
+    async fn a_phone_learns_the_account_to_buy_for_and_nothing_more() {
+        use axum::{Json, routing::get};
+        let app = Router::new().route(
+            "/api/whoami",
+            get(|headers: HeaderMap| async move {
+                if headers.get("authorization").and_then(|v| v.to_str().ok()) != Some("Bearer oyf_good") {
+                    return Err(StatusCode::UNAUTHORIZED);
+                }
+                Ok(Json(serde_json::json!({ "login": "mo", "plan": "none", "apple": false, "apple_account": "u-1", "secret": "x" })))
+            }),
+        );
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let base = format!("http://{}", listener.local_addr().unwrap());
+        tokio::spawn(async move { axum::serve(listener, app).await });
+        let said = for_phone_at(&base, Some("oyf_good".into())).await.unwrap();
+        assert_eq!(
+            said,
+            serde_json::json!({ "login": "mo", "plan": "none", "apple": false, "apple_account": "u-1" })
+        );
+        assert!(for_phone_at(&base, Some("oyf_gone".into())).await.is_none());
+        assert!(
+            for_phone_at(&base, Some("an-oya-browser-key".into()))
+                .await
+                .is_none()
+        );
+        assert!(for_phone_at(&base, None).await.is_none());
     }
 }

@@ -12,6 +12,7 @@ import type { Socket } from "./session";
 import { App, deviceName, Replace } from "./shell";
 import { addPluginListener, invoke } from "@tauri-apps/api/core";
 import { useStore } from "./store";
+import { PlanScreen } from "./plan";
 import { checkPermissions, Format, openAppSettings, requestPermissions, scan } from "@tauri-apps/plugin-barcode-scanner";
 
 /** Start the controller for `pairing`, telling the app where the computer is first. */
@@ -219,7 +220,30 @@ function openFromNotifications() {
 let probed = false;
 let opening = false;
 
+/** The address's fragment, kept current: the plan screen is one, so Back leaves it. */
+function useHash(): string {
+  const [hash, setHash] = useState(location.hash);
+  useEffect(() => {
+    const changed = () => setHash(location.hash);
+    addEventListener("hashchange", changed);
+    return () => removeEventListener("hashchange", changed);
+  }, []);
+  return hash;
+}
+
+/** On Home, in the app: where the 4G plan is bought. */
+function PlanRow() {
+  return (
+    <div class="notice">
+      <span class="tile"><Icon name="globe" size={18} /></span>
+      <p class="notice-text"><b>4G plan</b><span>Reach your computer from anywhere.</span></p>
+      <a class="on" href="#plan">See plan</a>
+    </div>
+  );
+}
+
 function AppRoot() {
+  const hash = useHash();
   const [kept] = useState(() => load(localStorage));
   const [app, setApp] = useState<Controller>();
   const [instead, setInstead] = useState<Pairing>();
@@ -264,7 +288,8 @@ function AppRoot() {
       });
     }).catch(() => undefined);
   }
-  if (app) return <App app={app} homeNotice={isDemo(kept) || demoing ? <LeaveDemo /> : <Notifications app={app} />} />;
+  if (app && hash === "#plan") return <PlanScreen app={app} name={kept?.name ?? "your computer"} close={() => history.back()} />;
+  if (app) return <App app={app} homeNotice={isDemo(kept) || demoing ? <LeaveDemo /> : <><PlanRow /><Notifications app={app} /></>} />;
   return starting ? <Connecting /> : <Unpaired use={use} said={failed ? "failed" : "start"} />;
 }
 

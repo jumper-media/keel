@@ -474,6 +474,7 @@ impl Gateway {
             .route("/api/pair/complete", post(complete))
             .route("/api/projects", get(projects))
             .route("/api/push", post(push::register).delete(push::register))
+            .route("/api/account/plan", get(plan_for_phone))
             .route("/p/{id}/{*rest}", any(forward))
             .layer(axum::middleware::from_fn_with_state(
                 self.clone(),
@@ -1052,6 +1053,15 @@ async fn complete(
 }
 
 /// `GET /api/projects`, from the phone: what is open.
+/// `GET /api/account/plan`, for a paired phone: the account this computer is signed in to and
+/// its plan, so the phone can sell the plan in the App Store for that account. `null` when there
+/// is none to sell for.
+async fn plan_for_phone(State(gateway): State<Gateway>) -> Json<Option<serde_json::Value>> {
+    // no-blocking: one bounded request to oyafactory.com, awaited.
+    let key = gateway.0.account.key().borrow().clone();
+    Json(account::for_phone(key).await)
+}
+
 async fn projects(State(gateway): State<Gateway>) -> Json<Vec<ProjectView>> {
     // no-blocking: a list in memory.
     let list = gateway.0.projects.locked().clone();

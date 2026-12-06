@@ -2,7 +2,30 @@
 // (local) D1 with the real migrations. GitHub and Stripe are stand-ins below: what they answer
 // is read off what they are asked, so a test says the outcome it wants in the request it makes.
 import { cloudflareTest, readD1Migrations } from "@cloudflare/vitest-plugin";
+import { generateKeyPairSync } from "node:crypto";
 import { defineConfig } from "vitest/config";
+
+/** A stand-in In-App Purchase key: a real P-256 key, made for the tests, so signing is exercised. */
+const IAP_KEY = generateKeyPairSync("ec", { namedCurve: "P-256" }).privateKey.export({ type: "pkcs8", format: "pem" }).toString();
+
+/** The purchase the App Store stand-in knows of, by transaction id. */
+export const APPLE_ACCOUNT = "11111111-1111-4111-8111-111111111111";
+const DAY_MS = 86_400_000;
+const signed = (value: object) => `h.${Buffer.from(JSON.stringify(value)).toString("base64url")}.s`;
+function appStore(url: URL, request: Request, sandbox: boolean): Response {
+  if (!/^Bearer [\w-]+\.[\w-]+\.[\w-]+$/.test(request.headers.get("authorization") ?? "")) return new Response("", { status: 401 });
+  const id = /\/inApps\/v1\/transactions\/(\d+)$/.exec(url.pathname)?.[1];
+  const base = { transactionId: id, originalTransactionId: "2001", bundleId: "ai.oya.factory.mobile", productId: "ai.oya.factory.4g.monthly", appAccountToken: APPLE_ACCOUNT, expiresDate: Date.now() + 30 * DAY_MS };
+  const known: Record<string, object> = {
+    "1001": base,
+    "1002": { ...base, revocationDate: Date.now() },
+    "1003": { ...base, productId: "ai.oya.browser.developer", originalTransactionId: "2003" },
+    "1005": { ...base, appAccountToken: "22222222-2222-4222-8222-222222222222", originalTransactionId: "2005" },
+  };
+  // 1004 was bought in TestFlight: only the sandbox has it.
+  const tx = id === "1004" ? (sandbox ? { ...base, originalTransactionId: "2004" } : undefined) : sandbox ? undefined : known[id ?? ""];
+  return tx ? Response.json({ signedTransactionInfo: signed(tx) }) : new Response("", { status: 404 });
+}
 
 const DAY_S = 86_400;
 
@@ -50,6 +73,8 @@ function stripe(url: URL): Response {
 async function outbound(request: Request): Promise<Response> {
   const url = new URL(request.url);
   if (url.hostname === "supabase.test") return supabase(url, await request.text());
+  if (url.hostname === "api.storekit.itunes.apple.com") return appStore(url, request, false);
+  if (url.hostname === "api.storekit-sandbox.itunes.apple.com") return appStore(url, request, true);
   if (url.hostname === "api.stripe.com") return stripe(url);
   return new Response("not in the test", { status: 599 });
 }
@@ -65,6 +90,9 @@ export default defineConfig(async () => ({
             STRIPE_SECRET_KEY: "sk_test",
             STRIPE_WEBHOOK_SECRET: "whsec_test",
             STRIPE_PRICE: "price_test",
+            APPLE_IAP_KEY: IAP_KEY,
+            APPLE_IAP_KEY_ID: "TESTKEY123",
+            APPLE_IAP_ISSUER: "00000000-0000-4000-8000-000000000000",
             TEST_MIGRATIONS: await readD1Migrations("./migrations"),
           },
           outboundService: outbound,

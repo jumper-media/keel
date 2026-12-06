@@ -102,6 +102,15 @@ export interface Open {
   queued: Queued[];
 }
 
+/** The account a computer is signed in to, as the phone needs it to sell the 4G plan: `apple_account`
+ *  is what an App Store purchase for it carries (`account/src/apple.ts`). */
+export interface PlanInfo {
+  login: string;
+  plan: "4g" | "none";
+  apple: boolean;
+  apple_account: string;
+}
+
 /** A message waiting for the running turn to end. */
 export interface Queued {
   id: string;
@@ -196,6 +205,9 @@ export interface Controller {
   forget(): void;
   /** Tell the computer where to notify this phone: the app's push token. */
   notifyAt(push: { platform: string; token: string; sandbox: boolean } | undefined): Promise<boolean>;
+  /** The account the computer is signed in to and its plan, for buying the plan on this phone;
+   *  nothing when it has none or cannot be asked. */
+  plan(): Promise<PlanInfo | undefined>;
   refresh(): Promise<void>;
   open(project: string, lane: string): void;
   leave(): void;
@@ -246,7 +258,7 @@ export function start(pairing: Pairing | "bad" | undefined, seams: Seams): Contr
   if (!pairing || pairing === "bad") {
     store.set({ pair: { kind: pairing ? "bad" : "none" } });
     const nothing = async () => undefined;
-    return { store, retry() {}, forget() {}, notifyAt: async () => false, refresh: nothing, open() {}, leave() {}, send: async () => false, attach: async () => undefined, stop: nothing, unqueue() {}, earlier() {}, read: async () => undefined as never, watch: () => () => undefined, act: async () => undefined as never, protectedLink: () => false, term: nothing, answer: nothing, close() {} };
+    return { store, retry() {}, forget() {}, notifyAt: async () => false, plan: async () => undefined, refresh: nothing, open() {}, leave() {}, send: async () => false, attach: async () => undefined, stop: nothing, unqueue() {}, earlier() {}, read: async () => undefined as never, watch: () => () => undefined, act: async () => undefined as never, protectedLink: () => false, term: nothing, answer: nothing, close() {} };
   }
   let kept: Pairing = pairing;
   let over = false;
@@ -620,6 +632,10 @@ export function start(pairing: Pairing | "bad" | undefined, seams: Seams): Contr
       } catch {
         return false;
       }
+    },
+    async plan() {
+      if (!kept.confirmed) return undefined;
+      return calls.get<PlanInfo | null>("/api/account/plan").then((info) => info ?? undefined, () => undefined);
     },
     refresh,
     open,

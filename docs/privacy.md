@@ -118,6 +118,11 @@ it with, and nothing else. It has no account of its own and sends no analytics o
   the lane never does. The
   relay does not store the token. Turning notifications off in the phone's Settings stops them.
 
+- **Buying the 4G plan in the app:** the App Store takes the payment, and the app reports the
+  purchase's transaction number to oyafactory.com, which reads it back from Apple and records the
+  plan on the account the purchase names (its `appAccountToken`, which the phone gets from the
+  paired computer). Oya keeps that the plan was bought, until when, and that number.
+
 ## Sharing diagnostics and questions
 
 Screenshots, exported sessions, copied crash reports, and issue attachments can contain private

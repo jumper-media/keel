@@ -97,7 +97,7 @@ describe("connecting a computer", () => {
     const { token, login } = await connect(await signIn(201, "ana"));
     expect(login).toBe("ana");
     expect(token.startsWith("oyf_")).toBe(true);
-    expect(await (await whoami(token)).json()).toEqual({ login: "ana", plan: "none", apple: false });
+    expect(await (await whoami(token)).json()).toEqual({ login: "ana", plan: "none", apple: false, apple_account: expect.stringMatching(/^[0-9a-f-]{36}$/) });
   });
 
   it("sends a code only to the loopback listener Oya Factory opens", async () => {
@@ -223,6 +223,52 @@ describe("a plan Oya gives", () => {
     expect(page).toContain("complimentary from Oya");
     expect(page).not.toContain("/api/checkout");
     expect(page).not.toContain("/api/portal");
+  });
+});
+
+describe("paying in the iPhone app", () => {
+  const APPLE_ACCOUNT = "11111111-1111-4111-8111-111111111111";
+  const claim = (transactionId: string) => go("/api/apple/claim", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ transactionId }) });
+  const notify = (transactionId: string) => go("/api/apple/notify", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ signedPayload: `h.${btoa(JSON.stringify({ notificationType: "DID_RENEW", data: { signedTransactionInfo: `h.${btoa(JSON.stringify({ transactionId }))}.s` } }))}.s` }) });
+  /** An account whose App Store purchases carry APPLE_ACCOUNT, as one made on that phone would. */
+  async function buyer(githubId: number, login: string) {
+    const session = await signIn(githubId, login);
+    const { token } = await connect(session);
+    const account = await accountOf(githubId);
+    await env.DB.prepare("UPDATE accounts SET apple_uuid = ? WHERE id = ?").bind(APPLE_ACCOUNT, account).run();
+    return { session, token, account };
+  }
+  const plan = async (token: string) => ((await (await whoami(token)).json()) as { plan: string; apple: boolean; apple_account: string });
+
+  it("turns 4G on for the account the purchase was made for, read back from Apple", async () => {
+    const { session, token } = await buyer(501, "q");
+    expect((await plan(token)).apple_account).toBe(APPLE_ACCOUNT);
+    expect(await (await claim("1001")).json()).toEqual({ result: "recorded" });
+    expect(await plan(token)).toMatchObject({ plan: "4g", apple: true });
+    expect(await (await go("/account", { headers: { cookie: session } })).text()).toContain("bought in the iPhone app");
+  });
+
+  it("finds a TestFlight purchase in the sandbox, and follows a refund through Apple's notification", async () => {
+    await env.DB.prepare("UPDATE accounts SET apple_uuid = lower(hex(randomblob(16))) WHERE apple_uuid = ?").bind(APPLE_ACCOUNT).run();
+    const { token } = await buyer(502, "r");
+    expect(await (await claim("1004")).json()).toEqual({ result: "recorded" });
+    expect((await plan(token)).plan).toBe("4g");
+    await env.DB.prepare("DELETE FROM entitlements WHERE source = 'apple'").run();
+    await claim("1001");
+    expect((await plan(token)).plan).toBe("4g");
+    expect(await (await notify("1002")).json()).toEqual({ result: "recorded" });
+    expect((await plan(token)).plan).toBe("none");
+  });
+
+  it("ignores another product, a purchase for no account of ours, and an id that is not one", async () => {
+    await env.DB.prepare("UPDATE accounts SET apple_uuid = lower(hex(randomblob(16))) WHERE apple_uuid = ?").bind(APPLE_ACCOUNT).run();
+    await env.DB.prepare("DELETE FROM entitlements WHERE source = 'apple'").run();
+    const { token } = await buyer(503, "s");
+    expect(await (await claim("1003")).json()).toEqual({ result: "ignored" });
+    expect(await (await claim("1005")).json()).toEqual({ result: "ignored" });
+    expect(await (await claim("9999")).json()).toEqual({ result: "ignored" });
+    expect((await claim("not-a-number")).status).toBe(400);
+    expect((await plan(token)).plan).toBe("none");
   });
 });
 

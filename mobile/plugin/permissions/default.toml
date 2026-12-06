@@ -1,4 +1,4 @@
 # What the phone page may ask of the app's own plugin.
 [default]
-description = "Register for notifications, clear a lane's, and read which one was tapped."
-permissions = ["allow-register", "allow-clear", "allow-opened"]
+description = "Notifications, the tapped lane, and buying the 4G plan in the App Store."
+permissions = ["allow-register", "allow-clear", "allow-opened", "allow-product", "allow-purchase", "allow-restore"]

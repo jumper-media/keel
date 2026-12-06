@@ -19,6 +19,13 @@ export interface Env {
   STRIPE_PRICE?: string;
   /** The Customer Portal configuration to open, when one other than the account's default is set. */
   STRIPE_PORTAL_CONFIGURATION?: string;
+  /** The App Store: the app's bundle id, the subscription's product id, and the In-App Purchase
+   *  key (with its id and issuer) this service reads transactions back with. */
+  APPLE_BUNDLE_ID?: string;
+  APPLE_PRODUCT?: string;
+  APPLE_IAP_KEY?: string;
+  APPLE_IAP_KEY_ID?: string;
+  APPLE_IAP_ISSUER?: string;
   /** How many code claims one address may make: a code is 256 bits, but guessing is still asking. */
   CLAIMS?: RateLimit;
   /** How many changes one signed-in account may make: each can cost a database write or a call to Stripe. */

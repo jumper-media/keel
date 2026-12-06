@@ -18,6 +18,8 @@ interface World {
   steer: Reply;
   cards: unknown[];
   lane?: Partial<LaneInfo>;
+  /** What the computer says about its account, for the plan screen. */
+  plan?: unknown;
 }
 
 function routes(world: World) {
@@ -26,6 +28,7 @@ function routes(world: World) {
     if (path === "/api/pair/complete") return world.redeem;
     if (!world.confirmed) return { status: 401, text: "Not paired." };
     if (path === "/api/projects") return { json: [{ id: "p1", name: "storefront" }] };
+    if (path === "/api/account/plan") return world.plan instanceof Error ? { status: 502, text: "no" } : { json: world.plan ?? null };
     if (path === "/p/p1/api/lanes" && (world as { broken?: boolean }).broken) return { status: 502, text: "That project is not open." };
     if (path === "/p/p1/api/lanes") return { json: [{ ...LANE, ...world.lane, running: world.busy }] };
     if (path === "/p/p1/api/approve/open") return { json: world.cards };
@@ -358,4 +361,19 @@ test("a long lane is read from its end, and further back when asked", async () =
   app.earlier();
   // At once, with four times the window: not after the wait a dropped stream gets.
   await far.until(() => far.asked.some((a) => a.path.includes("window=2400000")));
+});
+
+test("the plan screen learns the account to buy for from the computer, and nothing when there is none", async () => {
+  const account = { login: "mo", plan: "none", apple: false, apple_account: "11111111-1111-4111-8111-111111111111" };
+  const signed = await begin({ token: "tok", confirmed: true }, { plan: account });
+  await signed.far.until(() => signed.state().projects);
+  expect(await signed.app.plan()).toEqual(account);
+  signed.app.close();
+  const nobody = await begin({ token: "tok", confirmed: true });
+  await nobody.far.until(() => nobody.state().projects);
+  expect(await nobody.app.plan()).toBeUndefined();
+  nobody.app.close();
+  const down = await begin({ token: "tok", confirmed: true }, { plan: new Error("down") });
+  await down.far.until(() => down.state().projects);
+  expect(await down.app.plan()).toBeUndefined();
 });
