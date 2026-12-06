@@ -5,13 +5,13 @@
 import { AppTile } from "./icons";
 import type { ComponentChildren } from "preact";
 import { useEffect, useState } from "preact/hooks";
-import { HOME_POLL_MS, readOnly, typed, type Controller, type State } from "./controller";
+import { HOME_POLL_MS, type Controller, type State } from "./controller";
 import { HomeScreen } from "./home";
 import { LaneScreen } from "./lane";
 import { looksLikeLink, type Pairing, type Start } from "./link";
 import { PairScreen } from "./pair";
 import { useStore } from "./store";
-import { STILL_TRYING_MS, STOPPED } from "./words";
+import { STOPPED } from "./words";
 
 const LANE = /^#lane\/([^/]+)\/(.+)$/;
 
@@ -35,26 +35,17 @@ function route(app: Controller) {
   if (open?.project !== project || open.lane !== id) app.open(project, id);
 }
 
+/** A connection that ended and needs the person: said in the page, under its title. */
 function Banner({ state, app }: { state: State; app: Controller }) {
-  const [, tick] = useState(0);
   const { status, name } = state;
-  useEffect(() => {
-    if (status.kind !== "reconnecting") return;
-    const timer = setTimeout(() => tick((n) => n + 1), STILL_TRYING_MS);
-    return () => clearTimeout(timer);
-  }, [status.kind]);
-  if (status.kind === "online" || status.kind === "connecting") return null;
-  if (status.kind === "stopped") {
-    const notice = STOPPED[status.why](name);
-    return <div class="banner" role="alert">{notice.title} {notice.body} <button class="link" onClick={app.retry}>Try again</button></div>;
-  }
-  const long = Date.now() - status.since >= STILL_TRYING_MS;
-  // A terminal lane has no draft to keep: only the computer types into it.
-  const lane = state.open && state.projects?.find((p) => p.id === state.open!.project)?.lanes.find((l) => l.id === state.open!.lane);
-  const drafting = !lane || !readOnly(lane) || typed(lane);
+  // Reconnecting is said where the screen already names the connection (home's eyebrow, a
+  // lane's status), not by a banner over the title. Only an ending that needs the person is a card.
+  if (status.kind !== "stopped") return null;
+  const notice = STOPPED[status.why](name);
   return (
-    <div class="banner" role="status">
-      Reconnecting…{drafting && " your draft is saved."}{long && ` Still trying. Check that ${name} is awake.`} <button class="link" onClick={app.retry}>Try now</button>
+    <div class="notice stopped" role="alert">
+      <span class="notice-text"><b>{notice.title}</b><span>{notice.body}</span></span>
+      <button class="on" onClick={app.retry}>Try again</button>
     </div>
   );
 }
@@ -88,10 +79,7 @@ export function App({ app, homeNotice }: { app: Controller; homeNotice?: Compone
   useEffect(() => document.querySelector<HTMLElement>("h1")?.focus(), [paired, state.open?.lane]);
   if (!paired) return <PairScreen state={state} app={app} />;
   return (
-    <>
-      <Banner state={state} app={app} />
-      {state.open ? <LaneScreen state={state} app={app} /> : <HomeScreen state={state} notice={homeNotice} />}
-    </>
+    state.open ? <LaneScreen state={state} app={app} stopped={<Banner state={state} app={app} />} /> : <HomeScreen state={state} top={<Banner state={state} app={app} />} notice={homeNotice} retry={app.retry} />
   );
 }
 

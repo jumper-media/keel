@@ -16,6 +16,7 @@
     "@tauri-apps/api": "^2.13.0",
     "@tauri-apps/plugin-barcode-scanner": "^2.5.3",
     "@types/node": "^26.6.11",
+    "@xterm/xterm": "^5.5.0",
     "esbuild": "^0.28.2",
     "preact": "^11.2.0",
     "typescript": "^7.0.2",

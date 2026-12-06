@@ -883,6 +883,10 @@ mod tests {
             "/api/plugins/install",
             "/api/pair/begin",
             "/api/term/ws",
+            // Typing into a lane's terminal and watching it: the agent on loopback must not
+            // read another lane's screen or press keys in it.
+            "/api/term/send",
+            "/api/term/watch",
             "/api/chat",
             "/api/state",
         ] {

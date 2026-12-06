@@ -57,9 +57,13 @@ function LaneRow({ project, lane }: { project: Project; lane: LaneInfo }) {
   );
 }
 
+const ORDER: Record<LaneState, number> = { needs: 0, working: 1, idle: 2 };
+
 function ProjectGroup({ project }: { project: Project }) {
-  // Lanes the phone can open first; the ones that live on the computer after them, quieter.
-  const lanes = [...project.lanes.filter((l) => !closedBecause(l)), ...project.lanes.filter((l) => closedBecause(l))];
+  // What needs the person first, then what is working, then the rest; lanes that live on the
+  // computer after them, quieter.
+  const open = project.lanes.filter((l) => !closedBecause(l)).sort((a, b) => ORDER[laneState(project, a)] - ORDER[laneState(project, b)]);
+  const lanes = [...open, ...project.lanes.filter((l) => closedBecause(l))];
   return (
     <section class="project">
       <h2>{project.name}</h2>
@@ -72,14 +76,30 @@ function ProjectGroup({ project }: { project: Project }) {
   );
 }
 
-export function HomeScreen({ state, notice }: { state: State; notice?: ComponentChildren }) {
+/** "1 needs you · 2 working · 3 idle", leaving out what there is none of. */
+export function summary(projects: Project[]): string {
+  const count: Record<LaneState, number> = { needs: 0, working: 0, idle: 0 };
+  for (const project of projects) for (const lane of project.lanes) count[laneState(project, lane)]++;
+  const said: [number, string][] = [[count.needs, count.needs === 1 ? "needs you" : "need you"], [count.working, "working"], [count.idle, "idle"]];
+  return said.filter(([n]) => n > 0).map(([n, word]) => `${n} ${word}`).join(" · ");
+}
+
+/** `top` is said under the title (a connection that stopped); `notice` after the lanes (the
+ *  app's offer of notifications), where it does not stand between the person and their lanes. */
+export function HomeScreen({ state, top, notice, retry }: { state: State; top?: ComponentChildren; notice?: ComponentChildren; retry(): void }) {
   const { projects, name } = state;
+  const away = state.status.kind === "reconnecting";
   return (
-    <main class="home">
+    <main class={`home${away ? " away" : ""}`}>
       <header class="home-head">
-        <p class="eyebrow"><Icon name="laptop" size={16} />{name}</p>
+        {away ? (
+          <p class="eyebrow away" role="status"><span class="dot" />Reconnecting… <button class="link" onClick={retry}>Try now</button></p>
+        ) : (
+          <p class="eyebrow"><span class="dot" />{name}</p>
+        )}
         <h1 tabIndex={-1}>Lanes</h1>
-        {notice}
+        {projects && projects.length > 0 && <p class="summary">{summary(projects) || "No lanes open"}</p>}
+        {top}
       </header>
       <div class="home-body">
         {!projects && <p class="connecting pad" role="status"><Spinner />Reading what’s open on {name}…</p>}
@@ -90,6 +110,7 @@ export function HomeScreen({ state, notice }: { state: State; notice?: Component
           </div>
         )}
         {projects?.map((project) => <ProjectGroup key={project.id} project={project} />)}
+        {notice}
         <p class="foot">{NOT_YET}</p>
       </div>
     </main>

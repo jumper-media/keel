@@ -102,7 +102,8 @@ The streams worth knowing:
 | `/api/session/tail?id=<session>&agent=<agent>&ops=1&from=0&reader=1[&wt=]` | A terminal lane, or one running outside the app, followed from its transcript: the same `turn` ops plus `observation`, `fact` and `ended`. Only lanes published with `follows: true` have one. **Pass `reader=1`**: without it the stream is taken for the window's and runs the turn's checks and commit a second time. |
 | `/api/approve/open?lane=` and `/api/approve/answer` | The cards waiting for an answer in a lane, and answering one. Read it again on every `pending` event. |
 | `/api/term/ws` | A terminal, over WebSocket. A text frame is the tab title, not output. |
-| `POST /api/term/send` `{lane, text}` | Types `text` into the agent terminal the window has open for `lane` and presses Enter: how a second screen talks to a terminal lane. `409` when no terminal is open for it. |
+| `POST /api/term/send` `{lane, text, attachments}` or `{lane, key}` | Types `text` into the agent terminal the window has open for `lane` and presses Enter, naming any `attachments` uploaded through `/api/attach`. With `key` it presses one named key instead: `interrupt`, `esc`, `tab`, `enter`, `up`, `down`, `left`, `right`, or `ctrl-a` to `ctrl-z`. `409` when no terminal is open for the lane, `400` for a key that is not one of these. |
+| `/api/term/watch?lane=` | What that terminal is showing, as it is written: `size` (`{cols, rows}`, first and on every resize), `out` (base64 bytes), `reset` (clear, then draw what follows) and `ended`. A screen that connects late is sent the last 256 KiB. It mirrors the window's terminal and never resizes it, so the lane's terminal must be open on the computer. |
 | `/api/stream?path=<path and query>` | Any event stream above, carried over a WebSocket. |
 
 **Do not call `/api/approve/poll`.** It is the desktop window's, and it takes the cards it
@@ -252,7 +253,10 @@ report itself yet, so on the phone such a lane reads as working. It keeps the pa
 for that origin: anyone holding the unlocked phone can use it, and removing the phone in
 Settings › Devices is what ends it.
 
-Not in it yet: stopping a terminal lane, diffs and git, starting or finishing lanes, the preview and
+A lane also has a live view of its terminal with a key bar (`/api/term/watch`), and its
+changed files, diffs and recent commits (`/api/git/status`, `/api/git/diff`, `/api/git/log`).
+
+Not in it yet: staging and committing, starting or finishing lanes, the preview and
 Browser tabs, settings, plans and forms (those cards say "Answer this on the computer"), and
 Wi-Fi or Tailscale pairing, because an `https://` page may not call a plain `http://` address.
 

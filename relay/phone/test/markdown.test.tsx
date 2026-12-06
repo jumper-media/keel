@@ -77,3 +77,18 @@ test("a prompt is shown as the person wrote it, with its pictures counted", () =
   expect(asked("What is this? Attached files in this checkout (read them): .keel/attachments/1-a.jpg .keel/attachments/2-b.jpg")).toEqual({ words: "What is this?", pictures: 2 });
   expect(asked("Just words")).toEqual({ words: "Just words", pictures: 0 });
 });
+
+test("a changed file is one letter, and a commit says how long ago", async () => {
+  const { ago, letter, scoped } = await import("../src/changes");
+  // A lane with no checkout of its own asks with no `wt`, and still a well-formed query.
+  expect(scoped("/api/git/diff", {}, { path: "a b.txt" })).toBe("/api/git/diff?path=a+b.txt");
+  expect(scoped("/api/git/status", {})).toBe("/api/git/status");
+  expect(scoped("/api/git/log", { wt: "fix" }, { n: "5" })).toBe("/api/git/log?wt=fix&n=5");
+  expect(letter("??")).toEqual({ mark: "A", kind: "add" });
+  expect(letter(" M")).toEqual({ mark: "M", kind: "mod" });
+  expect(letter("D ")).toEqual({ mark: "D", kind: "del" });
+  expect(letter("R ")).toEqual({ mark: "R", kind: "mod" });
+  expect(ago(1000, 1030)).toBe("just now");
+  expect(ago(1000, 1000 + 7200)).toBe("2h ago");
+  expect(ago(1000, 1000 + 3 * 86_400)).toBe("3d ago");
+});
