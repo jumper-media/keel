@@ -1,0 +1,64 @@
+<!doctype html>
+<!-- Oya Factory's privacy policy: what the desktop app, the phone app, the relay and this site do with data. Every statement is what the shipped code does; docs/privacy.md is the long form. -->
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Privacy · Oya Factory</title>
+  <meta name="description" content="What Oya Factory's desktop app, phone app and relay do with your data, and what stays on your computer.">
+  <link rel="canonical" href="https://oyafactory.com/privacy/">
+  <meta property="og:title" content="Privacy · Oya Factory">
+  <meta property="og:description" content="What Oya Factory's desktop app, phone app and relay do with your data, and what stays on your computer.">
+  <meta property="og:url" content="https://oyafactory.com/privacy/">
+  <meta property="og:type" content="website">
+  <meta name="theme-color" content="#1a1a1a">
+  <link rel="icon" href="/assets/favicon.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="/styles.css">
+</head>
+<body>
+  <header class="nav wrap">
+    <a class="brand" href="/" aria-label="Oya Factory home"><img src="/assets/logo.svg" alt="" width="28" height="28"><span>Oya Factory</span></a>
+    <nav aria-label="Primary"><a href="/#story">The story</a><a href="/#faq">FAQ</a><a class="nav-cta" href="/#install">Download</a></nav>
+  </header>
+  <main class="page wrap">
+    <h1>Privacy.</h1>
+    <p class="lede">Oya Factory runs on your computer. Your code, your prompts and your agents' work stay there unless you send them somewhere yourself. This page says what does leave, and when.</p>
+    <p>Last updated 6 December 2026. Oya Factory is operated by Oya AI Corp. Questions and requests: <a href="mailto:support@oyafactory.com">support@oyafactory.com</a>.</p>
+    <section aria-labelledby="desktop"><h2 id="desktop">The desktop app</h2>
+      <ul>
+        <li><b>Your code and conversations.</b> Oya Factory drives the coding agents installed on your computer (Claude Code, Codex, Antigravity, OpenCode). What an agent sends to its provider is sent under your own account with that provider and their terms. Oya has no server in between and receives none of it.</li>
+        <li><b>Crash reports and usage events.</b> Released builds report crashes to Sentry and usage events to PostHog. Both are on by default and each has its own switch in Settings › Privacy. Events are operation names, counts and outcomes with the app version and operating system, under a random installation id. Error messages have paths, addresses and names removed before they are sent. They are not meant to carry prompts, source files or repository names.</li>
+        <li><b>Updates.</b> The app checks a public release feed on GitHub for a new version.</li>
+        <li><b>What stays on your computer.</b> Preferences, pairing records and permissions live under <code>~/.keel</code>. Connections you make to GitHub or Cloudflare keep their credentials in the system keychain.</li>
+      </ul>
+    </section>
+    <section aria-labelledby="phone"><h2 id="phone">The phone app</h2>
+      <p>The Oya Factory app for iPhone shows and steers the lanes on a computer you paired it with. It has no account of its own, no advertising and no tracking, and sends no analytics or crash reports.</p>
+      <ul>
+        <li><b>What it keeps on the phone.</b> The pairing (your computer's address and the token that computer issued), unsent drafts, and whether you were asked about notifications. Deleting the app removes them. Removing the phone under Settings › Devices on the computer ends its access.</li>
+        <li><b>Camera.</b> Used only while you scan the pairing code. No image is stored or sent.</li>
+        <li><b>Local network.</b> Used to reach your computer on Wi-Fi or Tailscale.</li>
+        <li><b>Pictures you attach.</b> Sent to your computer, for the agent in that lane. Not to Oya.</li>
+        <li><b>Notifications.</b> If you turn them on, the phone's notification address (a device token from Apple) goes to your computer. When a lane needs you or finishes, your computer asks Oya's relay to send a notice, and the relay passes it to Apple. The notice carries that address, the kind of event, the project's name and the lane's title. It never carries what was said or run in the lane. The relay stores none of it.</li>
+        <li><b>The demo.</b> The sample lanes are part of the app and nothing in the demo leaves the phone.</li>
+      </ul>
+    </section>
+    <section aria-labelledby="relay"><h2 id="relay">Reaching your computer from anywhere</h2>
+      <p>On Wi-Fi and Tailscale the phone talks straight to your computer. With the optional 4G reach, the computer and the phone both connect out to a relay Oya runs on Cloudflare. Everything between them is end-to-end encrypted: the relay can see which computer and phone are connected, their network addresses, and the timing and size of what passes. It cannot read or change the content.</p>
+      <p>4G needs an Oya account. Signing in keeps that account's key in your computer's system keychain; the relay is shown it to check the account's plan and does not store or log it.</p>
+    </section>
+    <section aria-labelledby="site"><h2 id="site">This website</h2>
+      <p>oyafactory.com is a static site with no scripts, cookies or analytics of its own. It is served by Cloudflare, which processes ordinary connection data such as your IP address to deliver it.</p>
+    </section>
+    <section aria-labelledby="rights"><h2 id="rights">Your choices</h2>
+      <ul>
+        <li>Turn crash and usage reporting off in Settings › Privacy.</li>
+        <li>Turn notifications off in the phone's Settings, or remove the phone under Settings › Devices.</li>
+        <li>Ask what we hold about you, or ask us to delete it, at <a href="mailto:support@oyafactory.com">support@oyafactory.com</a>. Reports are kept under a random installation id, so tell us that id (Settings › Privacy) if you want its reports found.</li>
+      </ul>
+      <p>Oya Factory is not directed at children under 13 and we do not knowingly collect data from them. If this policy changes, the date above changes with it.</p>
+    </section>
+  </main>
+  <footer class="foot wrap"><a class="brand" href="/"><img src="/assets/logo.svg" alt="" width="22" height="22"><span>Oya Factory</span></a><nav aria-label="More"><a href="/">Home</a><a href="/linux/">Linux</a><a href="/support/">Support</a><a href="/privacy/">Privacy</a><a href="/terms/">Terms</a><a href="/llms.txt">llms.txt</a></nav></footer>
+</body>
+</html>

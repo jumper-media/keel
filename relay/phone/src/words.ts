@@ -10,7 +10,9 @@ export interface Notice {
 /** What each reason the connection stopped reads as. `name` is the computer's. */
 export const STOPPED: Record<Why, (name: string) => Notice> = {
   offline: (name) => ({ title: `${name} is offline.`, body: "Open Oya Factory on it and keep it awake." }),
-  "no-plan": (name) => ({ title: "4G is paused.", body: `The Oya account on ${name} isn’t on a paid plan.` }),
+  // Says where to look and nothing about buying: the App Store takes no mention of a purchase
+  // made outside the app.
+  "no-plan": (name) => ({ title: "4G is paused.", body: `Check the Oya account on ${name}. Wi-Fi and Tailscale still work.` }),
   "signed-out": (name) => ({ title: "4G is paused.", body: `Sign in to Oya on ${name}.` }),
   "too-many": (name) => ({ title: `Too many phones are connected to ${name}.`, body: "Close Oya Factory on another phone, then try again." }),
   impostor: () => ({ title: "This is not the computer you paired.", body: "Nothing was sent. Pair again from your computer." }),

@@ -112,9 +112,10 @@ it with, and nothing else. It has no account of its own and sends no analytics o
 - **Camera:** used only while you scan the pairing code. No image is stored or sent.
 - **Local network:** used to reach your computer directly on Wi-Fi or Tailscale.
 - **Notifications:** if you turn them on, the phone's push token goes to your computer, which
-  asks Oya's relay to send a notice when a lane needs you or a turn ends. The notice carries only
-  ids (the kind of event, the project's and the lane's); the app turns them into names it already
-  has, so no project name, lane name or content passes through the relay, Apple or Google. The
+  asks Oya's relay to send a notice when a lane needs you or a turn ends. The notice carries the
+  kind of event, the project's and the lane's ids, the project's name and the lane's title, so it
+  can say which lane; these pass through the relay and Apple or Google. What was said or run in
+  the lane never does. The
   relay does not store the token. Turning notifications off in the phone's Settings stops them.
 
 ## Sharing diagnostics and questions
@@ -123,6 +124,6 @@ Screenshots, exported sessions, copied crash reports, and issue attachments can 
 paths or code. Review and redact them before sharing. Do not upload credentials or complete
 private transcripts to public issues.
 
-Contact Mohamed Alkiswani at [mk@getoya.ai](mailto:mk@getoya.ai) for privacy questions or requests
-about reports already submitted. For security vulnerabilities, use the [private reporting
+Write to [support@oyafactory.com](mailto:support@oyafactory.com) for privacy questions or requests
+about reports already submitted. The policy people are shown is <https://oyafactory.com/privacy/>. For security vulnerabilities, use the [private reporting
 instructions](../SECURITY.md).
