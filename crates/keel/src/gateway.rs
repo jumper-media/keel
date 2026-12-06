@@ -737,6 +737,19 @@ async fn unrelayed(mut req: Request, next: Next) -> Response {
     next.run(req).await
 }
 
+/// The routes a phone drives a lane's browser through (`browser::drive`).
+const DRIVING: [&str; 2] = ["/api/browser/drive/take", "/api/browser/drive/input"];
+/// What a phone on plain Wi-Fi is told when it tries.
+const PLAIN_LINK: &str =
+    "Take control needs 4G or Tailscale. On this Wi-Fi link a password would travel unprotected.";
+
+/// In a development build only, a test may say its link is protected (`KEEL_TEST_PROTECTED_LINK`),
+/// so driving can be exercised from a simulator that has nothing but plain Wi-Fi. A release
+/// build has no such switch: this is `false` there whatever the environment says.
+fn under_test() -> bool {
+    cfg!(debug_assertions) && std::env::var_os("KEEL_TEST_PROTECTED_LINK").is_some()
+}
+
 /// A phone's door: a paired device's token, except to redeem the code that earns one.
 async fn remote_guard(
     State(gateway): State<Gateway>,
@@ -756,6 +769,16 @@ async fn remote_guard(
     // No daemon routes these any more; this is the sentence, not the lock.
     if forwarded(path).is_some_and(|(_, rest)| rest.starts_with("/api/pair")) {
         return Err((StatusCode::FORBIDDEN, PAIRING_IS_LOCAL.to_string()));
+    }
+    // Driving a lane's browser means typing a password. That is taken only over a link that
+    // protects it on the way: the sealed relay, or a tailnet. On plain Wi-Fi it would cross
+    // the network in the clear, and the phone hiding its button is a courtesy, not the rule.
+    let drives = forwarded(path).is_some_and(|(_, rest)| DRIVING.contains(&rest));
+    let protected = req.headers().contains_key(pair::RELAY_SESSION)
+        || gateway.0.reach.borrow().mode == "tailscale"
+        || under_test();
+    if drives && !protected {
+        return Err((StatusCode::FORBIDDEN, PLAIN_LINK.to_string()));
     }
     let headers = req.headers().clone();
     if !in_blocking(move || pair::device_ok(&headers)).await {

@@ -35,7 +35,7 @@ function inactiveObservation(observed: Observation | undefined): Observation | u
 import { typeInto, interruptTerminal, terminalConnected, exitTerminal } from "./typers";
 import { bindReview, refreshReview } from "./prereview";
 import { deliveryChanged, refreshDelivery, type Owner } from "./delivery";
-import { closeTab, onBrowser, type Op as BrowserOp } from "./browser";
+import { closeTab, onBrowser, phoneDriving, type Op as BrowserOp } from "./browser";
 import { inArea, prepare, type DiffResponse, type GitStatus, type Prepared } from "./git";
 
 /// The daemon's answer to a branch asked of a folder with nothing to branch from.
@@ -119,7 +119,8 @@ export type ChatInterface = "chat" | "terminal";
 export const EFFORTS = ["low", "medium", "high", "xhigh", "max"] as const;
 export type Effort = (typeof EFFORTS)[number];
 export type Agent = "claude" | "codex" | "antigravity" | "opencode";
-export const AGENT_NAME: Record<Agent, string> = { claude: "Claude", codex: "Codex", antigravity: "Antigravity", opencode: "OpenCode" };
+export { AGENT_NAME } from "./agent-marks";
+import { AGENT_NAME } from "./agent-marks";
 /** Agents whose chat turn is one process per send: words typed mid-turn can only queue, and Oya Factory's Settings has no sign-in for them. */
 export const oneShot = (agent?: Agent) => agent === "antigravity" || agent === "opencode";
 export const agentName = (agent?: Agent) => AGENT_NAME[agent ?? "claude"];
@@ -576,6 +577,10 @@ export const useStore = create<State>()((set, getState, api) => {
       const d = (data as { data?: { lane?: string; line?: string; done?: boolean; error?: string | null } })?.data;
       if (!d?.lane || getState().lanes[d.lane]?.project !== path) return;
       lane(d.lane, (current) => ({ browserInstall: d.done ? { ...current.browserInstall, done: true, error: d.error } : { line: d.line } }));
+    },
+    "browser.driver": (_path, _ep, data) => {
+      const d = (data as { data?: { lane: string; driving: boolean } })?.data;
+      if (d) phoneDriving(d.lane, d.driving);
     },
     "browser.binding": (path, _ep, data) => {
       const id = (data as { data?: { lane?: string } })?.data?.lane;

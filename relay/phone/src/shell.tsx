@@ -83,6 +83,8 @@ export function App({ app, homeNotice }: { app: Controller; homeNotice?: Compone
     if (!view) return;
     const fit = () => {
       document.documentElement.style.setProperty("--tall", `${Math.round(view.height)}px`);
+      // With the keyboard up, what sits under the field (the lane's switch) gives its room up.
+      document.documentElement.classList.toggle("kb", window.innerHeight - view.height > KEYBOARD_PX);
       window.scrollTo(0, 0);
     };
     fit();
@@ -101,6 +103,9 @@ export function App({ app, homeNotice }: { app: Controller; homeNotice?: Compone
   );
 }
 
+
+/** The least a keyboard takes of the screen's height, in CSS pixels. */
+const KEYBOARD_PX = 120;
 
 /** Asked before a link for another computer replaces the one this phone is paired with. */
 export function Replace({ from, to, choose }: { from: Pairing; to: Pairing; choose(pairing: Pairing): void }) {

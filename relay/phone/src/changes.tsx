@@ -48,52 +48,119 @@ const split = (path: string) => {
   return at < 0 ? { name: path, dir: "" } : { name: path.slice(at + 1), dir: path.slice(0, at) };
 };
 
+/** How many lines a diff adds and removes. */
+function tally(diff: Diff): { adds: number; dels: number; lines: number } {
+  let adds = 0, dels = 0, lines = 0;
+  for (const hunk of diff.hunks) for (const line of hunk.lines) (lines++, line.kind === "add" ? adds++ : line.kind === "del" ? dels++ : 0);
+  return { adds, dels, lines };
+}
+
+/** A diff's hunks: one scroller both ways, so lines never wrap and the page never widens. */
+function Hunks({ diff }: { diff: Diff }) {
+  return (
+    <>
+      {diff.note && <p class="dim pad">{diff.note}</p>}
+      {diff.hunks.length === 0 && !diff.note && <p class="dim pad">Binary file. Nothing to show.</p>}
+      {diff.hunks.map((hunk, h) => (
+        <div key={h} class="hunk">
+          <p class="hunk-head">{hunk.header}</p>
+          <pre class="diff-lines">{hunk.lines.map((line, i) => <span key={i} class={`dl ${line.kind}`}><i>{line.new ?? ""}</i><b>{line.kind === "add" ? "+" : line.kind === "del" ? "−" : " "}</b>{line.text}{"\n"}</span>)}</pre>
+        </div>
+      ))}
+      {tally(diff).lines >= CUT_AT && <p class="dim pad">Showing the first 3,000 lines. The rest is on the computer.</p>}
+    </>
+  );
+}
+
+/** What one commit changed: its files, each with its counts, opening to its diff in place. */
+function CommitView({ app, lane, commit, back }: { app: Controller; lane: LaneInfo; commit: Commit; back(): void }) {
+  const [files, setFiles] = useState<Diff[] | "failed">();
+  const [open, setOpen] = useState<string>();
+  useEffect(() => {
+    setFiles(undefined);
+    app.read<Diff[]>(scoped("/api/git/commit/diff", lane, { sha: commit.sha })).then(setFiles, () => setFiles("failed"));
+  }, [commit.sha]);
+  return (
+    <div class="pane diff-pane">
+      <div class="sub-bar">
+        <button class="sub-back" onClick={back}><Icon name="back" size={20} />Changes</button>
+        <span class="sub-title mono">{commit.sha.slice(0, SHORT_SHA)}</span>
+      </div>
+      <div class="diff-scroll">
+        <div class="commit-head">
+          <p class="commit-subject">{commit.subject}</p>
+          <p class="row-sub mono">{ago(commit.when)}{Array.isArray(files) ? ` · ${files.length} ${files.length === 1 ? "file" : "files"}` : ""}</p>
+        </div>
+        {!files && <p class="connecting pad" role="status"><Spinner />Reading the commit…</p>}
+        {files === "failed" && <p class="failure pad" role="alert">Couldn’t read this commit. <button class="link" onClick={back}>Back</button></p>}
+        {Array.isArray(files) && files.length === 0 && <p class="dim pad">This commit changed no files.</p>}
+        {Array.isArray(files) && files.map((diff) => {
+          const { adds, dels } = tally(diff);
+          const { name, dir } = split(diff.path);
+          const shown = open === diff.path;
+          return (
+            <section key={diff.path} class="commit-file">
+              <button class="row file" aria-expanded={shown} onClick={() => setOpen(shown ? undefined : diff.path)}>
+                <span class="row-text">
+                  <span class="row-title">{name}</span>
+                  {dir && <span class="row-sub">{dir}</span>}
+                </span>
+                <span class="counts"><b class="add">+{adds}</b> <b class="del">−{dels}</b></span>
+                <Icon class={`chevron${shown ? " open" : ""}`} name="forward" size={16} />
+              </button>
+              {shown && <Hunks diff={diff} />}
+            </section>
+          );
+        })}
+      </div>
+    </div>
+  );
+}
+
 function FileDiff({ app, lane, path, back }: { app: Controller; lane: LaneInfo; path: string; back(): void }) {
   const [diff, setDiff] = useState<Diff | "failed">();
   useEffect(() => {
     setDiff(undefined);
     app.read<Diff>(scoped("/api/git/diff", lane, { path })).then(setDiff, () => setDiff("failed"));
   }, [path]);
-  const lines = typeof diff === "object" ? diff.hunks.reduce((n, hunk) => n + hunk.lines.length, 0) : 0;
-  const adds = typeof diff === "object" ? diff.hunks.reduce((n, hunk) => n + hunk.lines.filter((l) => l.kind === "add").length, 0) : 0;
+  const counted = typeof diff === "object" ? tally(diff) : undefined;
   return (
     <div class="pane diff-pane">
       <div class="sub-bar">
         <button class="sub-back" onClick={back}><Icon name="back" size={20} />Changes</button>
         <span class="sub-title">{split(path).name}</span>
-        {typeof diff === "object" && <span class="counts"><b class="add">+{adds}</b> <b class="del">−{lines - adds - diff.hunks.reduce((n, hunk) => n + hunk.lines.filter((l) => l.kind !== "add" && l.kind !== "del").length, 0)}</b></span>}
+        {counted && <span class="counts"><b class="add">+{counted.adds}</b> <b class="del">−{counted.dels}</b></span>}
       </div>
       {!diff && <p class="connecting pad" role="status"><Spinner />Reading the diff…</p>}
       {diff === "failed" && <p class="failure pad" role="alert">Couldn’t read this diff. <button class="link" onClick={back}>Back</button></p>}
-      {typeof diff === "object" && (
-        <div class="diff-scroll">
-          {diff.note && <p class="dim pad">{diff.note}</p>}
-          {diff.hunks.length === 0 && !diff.note && <p class="dim pad">Binary file. Nothing to show.</p>}
-          {diff.hunks.map((hunk, h) => (
-            <div key={h} class="hunk">
-              <p class="hunk-head">{hunk.header}</p>
-              <pre class="diff-lines">{hunk.lines.map((line, i) => <span key={i} class={`dl ${line.kind}`}><i>{line.new ?? ""}</i><b>{line.kind === "add" ? "+" : line.kind === "del" ? "−" : " "}</b>{line.text}{"\n"}</span>)}</pre>
-            </div>
-          ))}
-          {lines >= CUT_AT && <p class="dim pad">Showing the first 3,000 lines. The rest is on the computer.</p>}
-        </div>
-      )}
+      {typeof diff === "object" && <div class="diff-scroll"><Hunks diff={diff} /></div>}
     </div>
   );
 }
 
-/** `counted` is told how many files changed, for the tab's own label. */
-export function Changes({ app, lane, counted }: { app: Controller; lane: LaneInfo; counted(n: number): void }) {
+/** `counted` is told how many files changed, for the tab's own label. `onBack` is handed what
+ *  the lane's Back does here first: close an open diff, and say whether there was one. */
+export function Changes({ app, lane, counted, onBack }: { app: Controller; lane: LaneInfo; counted(n: number): void; onBack?(close: () => boolean): void }) {
   const [status, setStatus] = useState<Status | "failed">();
   const [commits, setCommits] = useState<Commit[]>([]);
   const [file, setFile] = useState<string>();
+  const [commit, setCommit] = useState<Commit>();
   const load = () => {
     setStatus(undefined);
     app.read<Status>(scoped("/api/git/status", lane)).then((read) => (setStatus(read), counted(read.changes.length)), () => setStatus("failed"));
     app.read<Commit[]>(scoped("/api/git/log", lane, { n: String(COMMITS) })).then(setCommits, () => setCommits([]));
   };
   useEffect(load, [lane.id]);
+  useEffect(() => {
+    onBack?.(() => {
+      if (!file && !commit) return false;
+      setFile(undefined);
+      setCommit(undefined);
+      return true;
+    });
+  }, [file, commit]);
   if (file) return <FileDiff app={app} lane={lane} path={file} back={() => setFile(undefined)} />;
+  if (commit) return <CommitView app={app} lane={lane} commit={commit} back={() => setCommit(undefined)} />;
   if (!status) return <div class="pane"><p class="connecting pad" role="status"><Spinner />Reading changes…</p></div>;
   if (status === "failed") return <div class="pane"><p class="failure pad" role="alert">Couldn’t read changes. <button class="link" onClick={load}>Try again</button></p></div>;
   const files = status.changes;
@@ -125,12 +192,15 @@ export function Changes({ app, lane, counted }: { app: Controller; lane: LaneInf
         <>
           <h2 class="section">Recent commits</h2>
           <ul class="group">
-            {commits.map((commit) => (
-              <li key={commit.sha} class="row commit">
-                <span class="row-text">
-                  <span class="row-title">{commit.subject}</span>
-                  <span class="row-sub mono">{commit.sha.slice(0, SHORT_SHA)} · {ago(commit.when)}</span>
-                </span>
+            {commits.map((made) => (
+              <li key={made.sha}>
+                <button class="row commit" onClick={() => setCommit(made)}>
+                  <span class="row-text">
+                    <span class="row-title">{made.subject}</span>
+                    <span class="row-sub mono">{made.sha.slice(0, SHORT_SHA)} · {ago(made.when)}</span>
+                  </span>
+                  <Icon class="chevron" name="forward" size={16} />
+                </button>
               </li>
             ))}
           </ul>

@@ -1,4 +1,6 @@
 // Tells each project's daemon which lanes this window has open.
+import { AGENT_NAME, MARKS } from "./agent-marks";
+import type { Agent } from "./store";
 //
 // Lanes live in this page's storage, and a paired phone has no page to ask: it reads the list
 // from the daemon (`crates/keel/src/lanes.rs`), which knows only what is published here. Sent
@@ -33,6 +35,13 @@ function follows(l: LaneLike): boolean {
   return !!l.session && !!l.known && (l.interface === "terminal" || !!l.elsewhere) && (agent === "claude" || (l.interface === "terminal" && !!l.agent));
 }
 
+const known = (agent?: string): Agent => (agent && agent in MARKS ? (agent as Agent) : "claude");
+/** The agent's mark as a path and its box, for a screen that cannot look one up. */
+function mark(agent?: string): { box: string; d: string } {
+  const { box, d } = MARKS[known(agent)];
+  return { box, d };
+}
+
 /** What the daemon is told about one project's lanes, in the order the sidebar draws them. */
 export function publishable(state: StateLike, path: string): LaneLike[] {
   const lanes = (state.projects[path]?.lanes ?? []).map((id) => state.lanes[id]);
@@ -40,6 +49,8 @@ export function publishable(state: StateLike, path: string): LaneLike[] {
     id: l.id, title: l.title, agent: l.agent ?? "claude", interface: l.interface ?? "chat", session: l.session,
     known: !!l.known, isolated: !!l.isolated, wt: l.wt, elsewhere: !!l.elsewhere, model: l.model, effort: l.effort,
     follows: follows(l),
+    // The agent's mark and name, as data: a phone draws them and names no agent of its own.
+    mark: mark(l.agent), runs: AGENT_NAME[known(l.agent)],
   }));
 }
 

@@ -19,6 +19,8 @@ mod bindings;
 mod choice;
 mod connection;
 mod detection;
+pub(crate) mod drive;
+mod frame;
 mod local;
 mod output;
 mod preference;
@@ -288,6 +290,10 @@ pub async fn call(
         .filter(|l| !l.is_empty())
         .ok_or("The Browser tab belongs to a lane, and this call came from none.")?;
     let op = op(name, args)?;
+    // The person has the browser: the agent's hand is off it, whatever it was about to do.
+    if drive::driven(lane) {
+        return Err(drive::DRIVEN.into());
+    }
     let bound = project
         .map(|project| bindings::authorize(project, lane, binding))
         .transpose()?
@@ -325,6 +331,13 @@ pub async fn call(
 
 /// Only the already selected embedded adapter receives this event; its answer cannot choose a backend.
 async fn embedded(lane: &str, op: Op) -> Answer {
+    embedded_as(lane, op, false).await
+}
+
+/// [`embedded`], and `quiet` for an op nobody asked for by name: a phone watching the page takes
+/// a picture every second, and each one must not read on the desktop as the agent working, or
+/// bring the Browser tab forward.
+async fn embedded_as(lane: &str, op: Op, quiet: bool) -> Answer {
     some_window(crate::events::windows())?;
     static N: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
     let id = format!(
@@ -340,7 +353,11 @@ async fn embedded(lane: &str, op: Op) -> Answer {
     } else {
         OTHER_WAIT
     };
-    crate::events::emit("browser", None, json!({ "id": id, "lane": lane, "op": op }));
+    crate::events::emit(
+        "browser",
+        None,
+        json!({ "id": id, "lane": lane, "op": op, "quiet": quiet }),
+    );
     match tokio::time::timeout(wait, rx).await {
         Ok(Ok(answer)) => answer,
         _ => Err(format!(

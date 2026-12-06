@@ -50,11 +50,31 @@ pub struct Lane {
     /// window's rule, published, so a phone needs no rule of its own about which agent is which.
     #[serde(default)]
     pub follows: bool,
+    /// The agent's mark, as the window draws it: a second screen shows which agent drives the
+    /// lane without knowing any agent.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub mark: Option<Mark>,
+    /// What the agent is called.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub runs: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub model: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub effort: Option<String>,
 }
+
+/// An agent's mark: one filled path and the box it is drawn in.
+#[derive(Serialize, Deserialize, Clone, Default)]
+pub struct Mark {
+    #[serde(rename = "box")]
+    pub view: String,
+    pub d: String,
+}
+
+/// The most of a mark kept: the longest of the four is under this, and a path is not a payload.
+const MARK: usize = 6000;
+/// The most of an agent's name, and of a mark's box, kept.
+const NAME: usize = 40;
 
 /// A lane with what the daemon knows about it.
 #[derive(Serialize)]
@@ -63,6 +83,8 @@ pub struct Listed {
     lane: Lane,
     /// A turn holds this lane, or its terminal session is busy.
     running: bool,
+    /// The lane's agent has a browser, so there may be a page to watch (`/api/browser/watch`).
+    browser: bool,
 }
 
 fn published() -> &'static Mutex<Vec<Lane>> {
@@ -76,6 +98,15 @@ pub async fn publish(Json(mut lanes): Json<Vec<Lane>>) -> Json<serde_json::Value
     lanes.truncate(MOST);
     for lane in &mut lanes {
         lane.title = lane.title.chars().take(TITLE).collect();
+        // A mark is a small drawing and a name is a word: anything past that is not one.
+        lane.mark = lane
+            .mark
+            .take()
+            .filter(|mark| mark.d.len() <= MARK && mark.view.len() <= NAME);
+        lane.runs = lane
+            .runs
+            .take()
+            .map(|name| name.chars().take(NAME).collect());
     }
     *published().locked() = lanes;
     Json(serde_json::json!({ "ok": true }))
@@ -95,6 +126,7 @@ fn listed(state: &AppState, lane: Lane) -> Listed {
         .is_some_and(|session| state.has_turn(&format!("term:{session}")));
     Listed {
         running: state.has_turn(&lane.id) || terminal,
+        browser: crate::browser::drive::has_browser(&lane.id),
         lane,
     }
 }

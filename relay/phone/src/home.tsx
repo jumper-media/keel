@@ -1,8 +1,9 @@
 // The second screen: the projects open on the computer and the lanes in each, as inset grouped
 // lists under a large title, each row a status tile, the lane's name and what it is doing.
 import type { ComponentChildren } from "preact";
+import { useState } from "preact/hooks";
 import { closedBecause, laneState, readOnly, type LaneInfo, type Project, type State } from "./controller";
-import { Icon, Spinner, type IconName } from "./icons";
+import { Icon, Mark, OyaMark, Spinner, type IconName } from "./icons";
 import { NOT_YET } from "./words";
 
 type LaneState = ReturnType<typeof laneState>;
@@ -35,23 +36,26 @@ function LaneRow({ project, lane }: { project: Project; lane: LaneInfo }) {
   const title = lane.title || "Untitled";
   if (closed)
     return (
-      <li class="row closed" aria-disabled="true" aria-label={`${title}: ${closed}`}>
-        {state === "needs" ? <StateTile state="needs" /> : <span class="tile closed"><Icon name={lane.interface === "terminal" ? "terminal" : "laptop"} size={18} /></span>}
-        <span class="row-text">
-          <span class="row-title">{title}</span>
-          <span class={`row-sub${state === "needs" ? " needs" : ""}`}>{state === "needs" ? "Waiting for your answer on the computer" : tag(lane)}</span>
-        </span>
+      <li>
+        <div class={`lane-row closed${state === "needs" ? " needs" : ""}`} aria-disabled="true" aria-label={`${title}: ${closed}`}>
+          <Mark mark={lane.mark} />
+          <span class="row-text">
+            <span class="row-title">{title}</span>
+            <span class="row-sub">{state === "needs" ? "Waiting for your answer on the computer" : tag(lane)}</span>
+          </span>
+        </div>
       </li>
     );
   return (
     <li>
-      <a class="row" href={`#lane/${project.id}/${encodeURIComponent(lane.id)}`}>
-        <StateTile state={state} />
+      <a class={`lane-row ${state}`} href={`#lane/${project.id}/${encodeURIComponent(lane.id)}`}>
+        <Mark mark={lane.mark} />
         <span class="row-text">
           <span class="row-title">{title}</span>
-          <span class={`row-sub ${state}`}>{line(lane, state)}</span>
+          <span class="row-sub">{line(lane, state)}</span>
         </span>
-        <Icon class="chevron" name="forward" size={16} />
+        {/* A light for what is live; a chevron for a lane at rest, which says it opens. */}
+        {state !== "idle" ? <span class={`pulse ${state}`} aria-hidden="true" /> : <Icon class="chevron" name="forward" size={16} />}
       </a>
     </li>
   );
@@ -59,29 +63,55 @@ function LaneRow({ project, lane }: { project: Project; lane: LaneInfo }) {
 
 const ORDER: Record<LaneState, number> = { needs: 0, working: 1, idle: 2 };
 
-function ProjectGroup({ project }: { project: Project }) {
-  // What needs the person first, then what is working, then the rest; lanes that live on the
-  // computer after them, quieter.
+function ProjectGroup({ project, only }: { project: Project; only: boolean }) {
+  // What is live first: lanes that need the person, then lanes that are working. Under a
+  // hairline, the rest: lanes at rest, then lanes that live on the computer, listed quietly.
   const open = project.lanes.filter((l) => !closedBecause(l)).sort((a, b) => ORDER[laneState(project, a)] - ORDER[laneState(project, b)]);
-  const lanes = [...open, ...project.lanes.filter((l) => closedBecause(l))];
+  const live = open.filter((l) => laneState(project, l) !== "idle");
+  const rest = only ? [] : [...open.filter((l) => laneState(project, l) === "idle"), ...project.lanes.filter((l) => closedBecause(l))];
+  const shown = only ? live.filter((l) => laneState(project, l) === "needs") : live;
+  if (only && shown.length === 0) return null;
+  const row = (lane: LaneInfo) => <LaneRow key={lane.id} project={project} lane={lane} />;
   return (
     <section class="project">
       <h2>{project.name}</h2>
-      {lanes.length === 0 ? (
-        <p class="empty dim">No lanes open in this project.</p>
-      ) : (
-        <ul class="group">{lanes.map((lane) => <LaneRow key={lane.id} project={project} lane={lane} />)}</ul>
-      )}
+      {shown.length === 0 && rest.length === 0 && <p class="empty dim">No lanes open in this project.</p>}
+      {shown.length > 0 && <ul class="lanes">{shown.map(row)}</ul>}
+      {shown.length > 0 && rest.length > 0 && <hr class="rest-rule" />}
+      {rest.length > 0 && <ul class="lanes rest">{rest.map(row)}</ul>}
     </section>
   );
 }
 
-/** "1 needs you · 2 working · 3 idle", leaving out what there is none of. */
-export function summary(projects: Project[]): string {
+/** How many lanes are in each state, over every project. */
+function counts(projects: Project[]): Record<LaneState, number> {
   const count: Record<LaneState, number> = { needs: 0, working: 0, idle: 0 };
   for (const project of projects) for (const lane of project.lanes) count[laneState(project, lane)]++;
-  const said: [number, string][] = [[count.needs, count.needs === 1 ? "needs you" : "need you"], [count.working, "working"], [count.idle, "idle"]];
-  return said.filter(([n]) => n > 0).map(([n, word]) => `${n} ${word}`).join(" · ");
+  return count;
+}
+
+/** The screen's title: the one thing to know. What needs the person, else what is working. */
+export function headline(projects: Project[]): string {
+  const count = counts(projects);
+  if (count.needs) return `${count.needs} ${count.needs === 1 ? "needs" : "need"} you`;
+  if (count.working) return `${count.working} working`;
+  return count.idle ? "All quiet" : "No lanes open";
+}
+
+/** Under the title: the counts the title did not already say. "2 working · 3 idle" under
+ *  "1 needs you"; nothing when the title said it all. */
+export function summary(projects: Project[]): string {
+  const count = counts(projects);
+  const said: LaneState = count.needs ? "needs" : count.working ? "working" : "idle";
+  const rest: [LaneState, string][] = [["needs", count.needs === 1 ? "needs you" : "need you"], ["working", "working"], ["idle", "idle"]];
+  return rest.filter(([state]) => state !== said && count[state] > 0).map(([state, word]) => `${count[state]} ${word}`).join(" · ");
+}
+
+/** The oldest lane waiting on the person that the phone can open: where "Answer next" goes. */
+function nextWaiting(projects: Project[]): string | undefined {
+  for (const project of projects)
+    for (const lane of project.lanes) if (laneState(project, lane) === "needs" && !closedBecause(lane)) return `#lane/${project.id}/${encodeURIComponent(lane.id)}`;
+  return undefined;
 }
 
 /** `top` is said under the title (a connection that stopped); `notice` after the lanes (the
@@ -89,16 +119,20 @@ export function summary(projects: Project[]): string {
 export function HomeScreen({ state, top, notice, retry }: { state: State; top?: ComponentChildren; notice?: ComponentChildren; retry(): void }) {
   const { projects, name } = state;
   const away = state.status.kind === "reconnecting";
+  const [only, setOnly] = useState(false);
+  const waiting = projects ? counts(projects).needs : 0;
+  const next = projects && nextWaiting(projects);
   return (
     <main class={`home${away ? " away" : ""}`}>
       <header class="home-head">
+        <p class="brand"><OyaMark size={22} />Oya Factory</p>
         {away ? (
           <p class="eyebrow away" role="status"><span class="dot" />Reconnecting… <button class="link" onClick={retry}>Try now</button></p>
         ) : (
           <p class="eyebrow"><span class="dot" />{name}</p>
         )}
-        <h1 tabIndex={-1}>Lanes</h1>
-        {projects && projects.length > 0 && <p class="summary">{summary(projects) || "No lanes open"}</p>}
+        <h1 tabIndex={-1}>{projects && projects.length > 0 ? headline(projects) : "Lanes"}</h1>
+        {projects && projects.length > 0 && summary(projects) && <p class="summary">{summary(projects)}</p>}
         {top}
       </header>
       <div class="home-body">
@@ -109,10 +143,20 @@ export function HomeScreen({ state, top, notice, retry }: { state: State; top?: 
             <p class="dim">Open one in Oya Factory and it appears here.</p>
           </div>
         )}
-        {projects?.map((project) => <ProjectGroup key={project.id} project={project} />)}
-        {notice}
-        <p class="foot">{NOT_YET}</p>
+        {only && waiting === 0 && <p class="dim pad">Nothing is waiting on you.</p>}
+        {projects?.map((project) => <ProjectGroup key={project.id} project={project} only={only} />)}
+        {!only && notice}
+        {!only && <p class="foot">{NOT_YET}</p>}
       </div>
+      {projects && projects.length > 0 && (
+        <nav class="dock-bar glass" aria-label="Lanes">
+          <div class="switch" role="tablist" aria-label="Show">
+            <button role="tab" aria-selected={!only} onClick={() => setOnly(false)}>All</button>
+            <button role="tab" aria-selected={only} onClick={() => setOnly(true)}>Needs you{waiting > 0 && <span class="count">{waiting}</span>}</button>
+          </div>
+          {next && !away && <a class="next" href={next}>Answer next</a>}
+        </nav>
+      )}
     </main>
   );
 }

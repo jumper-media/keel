@@ -310,6 +310,25 @@ impl Page {
         self.switch_tab(tab).await?.text()?;
         self.client.as_mut().unwrap().capture().await
     }
+    /// Press `keys` one after another in the owned tab: what a person driving from their phone
+    /// types. The tab is chosen once and nothing is observed between keys, so a password is
+    /// typed in a moment rather than a second a character, and reaches the page only as keys.
+    pub async fn press_all(&mut self, keys: &[String]) -> Result<(), String> {
+        let tab = self
+            .tab
+            .ok_or("No page is open in this lane. Open one with browser_open, then retry.")?;
+        self.switch_tab(tab).await?.text()?;
+        // What the agent last read is no longer the page.
+        self.analyzed = false;
+        let client = self
+            .client
+            .as_mut()
+            .ok_or("Local Oya is not connected. Retry connection in Browser settings.")?;
+        for key in keys {
+            client.tool("press_key", json!({ "key": key })).await?;
+        }
+        Ok(())
+    }
     pub async fn show(&mut self) -> Result<String, String> {
         let tab = self.tab.ok_or("This lane has no owned Oya tab yet.")?;
         self.switch_tab(tab).await?.text()

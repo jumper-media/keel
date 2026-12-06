@@ -129,10 +129,24 @@ pub(crate) fn instructions(_lane: Option<&str>) -> String {
 }
 
 /// The adapter is serialized per binding; extra concurrent operations fail before producing effects.
+/// Press keys in the lane's Oya tab, for the person driving it from a phone. Waits its turn
+/// rather than failing: a picture being taken at that moment is not a reason to lose a key.
+pub(super) async fn local_keys(binding: Arc<Binding>, keys: Vec<String>) -> Result<(), String> {
+    let mut page = binding.page.lock().await;
+    if !page.connected() {
+        return Err("Oya Browser is not connected. Open the page again on the computer.".into());
+    }
+    page.press_all(&keys).await
+}
+
+/// How long a call waits for the one before it in the same tab.
+const PAGE_WAIT: std::time::Duration = std::time::Duration::from_secs(3);
+
 pub(super) async fn local(binding: Arc<Binding>, op: Op) -> Result<super::Output, String> {
-    let mut page = binding
-        .page
-        .try_lock()
+    // Waits its turn briefly rather than failing at once: a phone watching the page takes a
+    // picture every second, and the agent's call landing on one must not be refused for it.
+    let mut page = tokio::time::timeout(PAGE_WAIT, binding.page.lock())
+        .await
         .map_err(|_| "Another browser operation is still pending in this session.")?;
     if !page.connected() {
         let project = binding.project.clone();

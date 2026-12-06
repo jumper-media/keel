@@ -16,6 +16,11 @@ const PATHS = {
   laptop: "M5 6h14v9H5zM3 18h18",
   pause: "M8 12h8",
   photo: "M4 7a2 2 0 012-2h12a2 2 0 012 2v10a2 2 0 01-2 2H6a2 2 0 01-2-2zM4 16l4.5-4.5 3.5 3.5 3-3 5 5M9 9.5v.01",
+  home: "M4 11.5L12 5l8 6.5V19a1 1 0 01-1 1h-4.5v-5.5h-5V20H5a1 1 0 01-1-1z",
+  chat: "M5 6h14v9h-9l-5 4z",
+  globe: "M12 4a8 8 0 100 16 8 8 0 000-16zM4 12h16M12 4c2.8 2.6 2.8 13.4 0 16M12 4c-2.8 2.6-2.8 13.4 0 16",
+  diff: "M8 5v6M5 8h6M13 16h6M5 20h14",
+  copy: "M9 9h10v10H9zM5 15V5h10",
   sparkle: "M12 4v4M12 16v4M4 12h4M16 12h4M7 7l2 2M15 15l2 2M17 7l-2 2M9 15l-2 2",
 } as const;
 
@@ -47,7 +52,28 @@ export function Spinner({ size = 20 }: { size?: number }) {
   );
 }
 
-/** The welcome screens' mark: the app's tile, with the computer it pairs with drawn on it. */
+/** Oya's mark: two rings, the lime one behind the paper one, as on the app's own icon
+ *  (`packaging/icon.py` draws the same geometry). */
+export function OyaMark({ size = 24 }: { size?: number }) {
+  return (
+    <svg class="oya-mark" width={size} height={size} viewBox="36 36 440 440" aria-hidden="true">
+      <circle cx="276" cy="276" r="160" fill="none" stroke="#cdf01e" stroke-width="80" />
+      <circle cx="236" cy="236" r="160" fill="none" stroke="#f7f5f0" stroke-width="80" />
+    </svg>
+  );
+}
+
+/** The welcome screens' mark: the app's own tile, as it sits on the home screen. */
 export function AppTile() {
-  return <span class="app-tile" role="img" aria-label="Oya Factory"><Icon name="laptop" size={44} /></span>;
+  return <span class="app-tile" role="img" aria-label="Oya Factory"><OyaMark size={52} /></span>;
+}
+
+/** The mark of what drives a lane, drawn from what the computer sent: this page knows no mark
+ *  of its own. A tile with nothing in it when the computer sent none. */
+export function Mark({ mark, size = 18 }: { mark?: { box: string; d: string }; size?: number }) {
+  return (
+    <span class="mark" aria-hidden="true">
+      {mark && <svg width={size} height={size} viewBox={mark.box} fill="currentColor" fill-rule="evenodd"><path d={mark.d} /></svg>}
+    </span>
+  );
 }

@@ -22,6 +22,7 @@ async function begin(pairing: Pairing): Promise<Controller> {
     ask: nativeFetch,
     keep: (kept) => save(localStorage, kept),
     deviceName: deviceName(),
+    trusted: () => underTest,
   });
 }
 
@@ -198,13 +199,18 @@ function AppRoot() {
         if (!project) return;
         stop();
         location.hash = `#lane/${project.id}/${encodeURIComponent(lane)}`;
-        void invoke<string | null>("debug_say").then((words) => words && say(words)).catch(() => undefined);
+        void invoke<string | null>("debug_say").then((words) => words && ((underTest = true), say(words))).catch(() => undefined);
       });
     }).catch(() => undefined);
   }
   if (app) return <App app={app} homeNotice={<Notifications app={app} />} />;
   return starting ? <Connecting /> : <Unpaired use={use} said={failed ? "failed" : "start"} />;
 }
+
+/** Set once a development build was launched with `--say`: only then is its link taken for a
+ *  protected one, so a simulator on plain Wi-Fi can exercise what needs one. A release build
+ *  has no `--say` and never sets it. */
+let underTest = false;
 
 /** A development build's `--say`: types into the lane's own field and presses its own Send,
  *  once the lane has drawn them, so the path under test is the one a thumb takes. Words that
@@ -242,6 +248,23 @@ function steps(left: string[], tries = 60) {
     field.focus();
     document.execCommand("insertText", false, step.slice(5));
     return void setTimeout(() => steps(rest), 600);
+  }
+  if (step.startsWith("at:")) {
+    // A tap on the browser's picture, at a fraction of it: `at:0.5,0.2`.
+    const shot = document.querySelector<HTMLCanvasElement>(".browser-shot canvas");
+    const box = shot?.getBoundingClientRect();
+    if (!shot || !box?.width || !document.querySelector(".browser-frame.zoomed")) return again();
+    const [x, y] = step.slice(3).split(",").map(Number);
+    shot.dispatchEvent(new MouseEvent("click", { bubbles: true, clientX: box.left + box.width * x, clientY: box.top + box.height * y }));
+    return void setTimeout(() => steps(rest), 2500);
+  }
+  if (step.startsWith("page:")) {
+    // Into the browser tab's own field, then its Send.
+    const field = document.querySelector<HTMLInputElement>(".browser-foot .term-field");
+    if (!field || field.disabled) return again();
+    field.value = step.slice(5);
+    field.dispatchEvent(new Event("input", { bubbles: true }));
+    return void setTimeout(() => (document.querySelector<HTMLButtonElement>(".browser-foot .go.send")?.click(), setTimeout(() => steps(rest), 4000)), 400);
   }
   const found = [...document.querySelectorAll<HTMLElement>(step)].filter((el) => !(el as HTMLButtonElement).disabled);
   if (!found.length) return again();

@@ -2,7 +2,7 @@
 // quotes and code. A small parser of its own because the desktop's renderer is larger than this
 // page's whole budget. It builds elements and never sets HTML, so nothing an agent writes runs.
 import type { ComponentChildren } from "preact";
-import { useMemo } from "preact/hooks";
+import { useMemo, useState } from "preact/hooks";
 
 const FENCE = /^\s*(```|~~~)/;
 const HEADING = /^(#{1,6})\s+(.*?)\s*#*\s*$/;
@@ -80,7 +80,7 @@ function blocks(text: string): ComponentChildren[] {
       // An unclosed fence, as while code streams in, runs to the end.
       const code = take((l) => !l.trimStart().startsWith(fence[1]));
       i++;
-      out.push(<pre key={key} class="code">{code.join("\n")}</pre>);
+      out.push(<CodeBlock key={key} code={code.join("\n")} />);
     } else if (!line.trim()) i++;
     else if (HEADING.test(line)) {
       const [, marks, words] = HEADING.exec(line)!;
@@ -122,6 +122,25 @@ function blocks(text: string): ComponentChildren[] {
     }
   }
   return out;
+}
+
+/** How long "Copied" stays on the button, in milliseconds. */
+const COPIED_MS = 1400;
+
+/** A block of code with a way to take it: on a phone, selecting code by hand is the slow part. */
+function CodeBlock({ code }: { code: string }) {
+  const [copied, setCopied] = useState(false);
+  const copy = () =>
+    void navigator.clipboard?.writeText(code).then(() => {
+      setCopied(true);
+      setTimeout(() => setCopied(false), COPIED_MS);
+    }, () => undefined);
+  return (
+    <div class="codeblock">
+      <pre class="code">{code}</pre>
+      <button class="copy" aria-label="Copy code" onClick={copy}>{copied ? "Copied" : "Copy"}</button>
+    </div>
+  );
 }
 
 /** `text` as its formatted blocks. */

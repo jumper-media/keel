@@ -54,6 +54,15 @@ const put = (lane: string, change: Partial<Tab>) => {
   listeners.forEach((l) => l());
 };
 
+/// The daemon's `browser.driver` event: the person took this lane's browser from their phone,
+/// or gave it back. Said on the tab for as long as it is true, so nobody at the computer
+/// wonders why the agent has stopped using the browser.
+export function phoneDriving(lane: string, driving: boolean) {
+  if (!tabs.has(lane) && !driving) return;
+  put(lane, driving ? { activity: PHONE_DRIVING, browsing: true, acting: false } : { activity: undefined, browsing: false });
+}
+const PHONE_DRIVING = "Your phone is driving this browser";
+
 export function useTab(lane: string): Tab | undefined {
   return useSyncExternalStore(
     (l) => (listeners.add(l), () => listeners.delete(l)),
@@ -87,7 +96,7 @@ export function act(lane: string, project: string, op: Op): Promise<string | {te
 
 /// The daemon's `browser` event: run it, answer it. A lane this window does not have is answered
 /// at once, so the agent hears why rather than waiting out the call.
-export async function onBrowser(project: string, ep: Endpoint, has: (lane: string) => boolean, data: { id: string; lane: string; op: Op }, reveal: (lane: string) => void = () => undefined) {
+export async function onBrowser(project: string, ep: Endpoint, has: (lane: string) => boolean, data: { id: string; lane: string; op: Op; quiet?: boolean }, reveal: (lane: string) => void = () => undefined) {
   const answer = (ok: boolean, text: string) => post(ep, "/api/browser/result", { id: data.id, ok, text }).catch(() => undefined);
   if (!has(data.lane)) return answer(false, "That lane isn't open in Oya Factory, so it has no Browser tab.");
   // The tab comes into view when the agent opens a page, or starts working in the browser after a
@@ -95,6 +104,18 @@ export async function onBrowser(project: string, ep: Endpoint, has: (lane: strin
   // agent working in a tab the person had no reason to look at. Not on every action of a run, so
   // the person can look at another tab while it works; and never keyboard focus, which would send
   // what they type into the composer to the website instead.
+  // A quiet op is not the agent working: a paired phone watching the page takes its picture
+  // every second, and that must neither bring the tab forward nor read as activity here.
+  if (data.quiet) {
+    try {
+      const result = await act(data.lane, project, data.op);
+      if (typeof result === "string") await answer(true, result);
+      else await post(ep, "/api/browser/result", {id: data.id, ok: true, ...result}).catch(() => undefined);
+    } catch (e) {
+      await answer(false, e instanceof Error ? e.message : String(e));
+    }
+    return;
+  }
   const now = Date.now();
   if (data.op.op === "open" || now - (lastOp.get(data.lane) ?? 0) > PAUSE) reveal(data.lane);
   lastOp.set(data.lane, now);

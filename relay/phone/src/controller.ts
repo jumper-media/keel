@@ -34,6 +34,12 @@ export interface LaneInfo {
   elsewhere: boolean;
   /** The window follows its transcript, so this phone can read it (`lane-publisher.ts`). */
   follows?: boolean;
+  /** The lane's agent has a browser, so there may be a page to watch. */
+  browser?: boolean;
+  /** The mark of whatever drives the lane, as the computer draws it: a path and its box. */
+  mark?: { box: string; d: string };
+  /** What drives the lane, by the name the computer gives it. */
+  runs?: string;
   model?: string;
   effort?: string;
   running: boolean;
@@ -59,6 +65,16 @@ export type Pair =
   | { kind: "timeout" }
   | { kind: "revoked" }
   | { kind: "paired" };
+
+/** Whether `address` is on a tailnet: Tailscale's own range, 100.64.0.0/10. Traffic there is
+ *  encrypted between the two devices; on an ordinary Wi-Fi address it is not. */
+export function tailnet(address: string): boolean {
+  const [first, second] = address.split(".").map(Number);
+  return first === TAILNET_FIRST && second >= TAILNET_FROM && second <= TAILNET_TO;
+}
+const TAILNET_FIRST = 100;
+const TAILNET_FROM = 64;
+const TAILNET_TO = 127;
 
 /** One frame: incoming events are drawn at most this often. */
 const FRAME_MS = 16;
@@ -152,6 +168,9 @@ interface Seams {
   /** Keep the pairing, or forget it. */
   keep(pairing: Pairing | undefined): void;
   deviceName: string;
+  /** A development build under test says its link is protected, so what needs one can be
+   *  exercised in a simulator that has only plain Wi-Fi. Never set by a release build. */
+  trusted?(): boolean;
   now?(): number;
   uuid?(): string;
   /** Wait this long; a test waits less. */
@@ -189,6 +208,12 @@ export interface Controller {
   /** Follow a stream of the open lane's project until the returned function is called. `ended`
    *  says the stream closed for good (the computer refused it, or it finished). */
   watch(path: string, each: (event: { event: string; data: string }) => void, ended: (why?: string) => void): () => void;
+  /** Post to the open lane's project: `path` is the project's own API path. Throws with the
+   *  computer's own sentence when it refuses. */
+  act<T>(path: string, body: unknown): Promise<T>;
+  /** Whether what this phone sends is protected on its way to the computer: through the sealed
+   *  relay, or over a tailnet. On plain Wi-Fi it is not, and a password is not typed there. */
+  protectedLink(): boolean;
   /** Act on the open lane's terminal: press a named `key`, type `raw` keystrokes as they are,
    *  or `resize` it to the phone's grid. */
   term(act: { key: string } | { raw: string } | { resize: { cols: number; rows: number } }): Promise<void>;
@@ -216,7 +241,7 @@ export function start(pairing: Pairing | "bad" | undefined, seams: Seams): Contr
   if (!pairing || pairing === "bad") {
     store.set({ pair: { kind: pairing ? "bad" : "none" } });
     const nothing = async () => undefined;
-    return { store, retry() {}, forget() {}, notifyAt: async () => false, refresh: nothing, open() {}, leave() {}, send: async () => false, attach: async () => undefined, stop: nothing, unqueue() {}, earlier() {}, read: async () => undefined as never, watch: () => () => undefined, term: nothing, answer: nothing, close() {} };
+    return { store, retry() {}, forget() {}, notifyAt: async () => false, refresh: nothing, open() {}, leave() {}, send: async () => false, attach: async () => undefined, stop: nothing, unqueue() {}, earlier() {}, read: async () => undefined as never, watch: () => () => undefined, act: async () => undefined as never, protectedLink: () => false, term: nothing, answer: nothing, close() {} };
   }
   let kept: Pairing = pairing;
   let over = false;
@@ -543,6 +568,11 @@ export function start(pairing: Pairing | "bad" | undefined, seams: Seams): Contr
       const body = question ? choice : { decision: choice, content: null };
       return [`${base}/chat/control`, { lane: open.lane, method: "answer", id: card.id, answer: body }];
     }
+    // An answer in words of the phone's own choosing: where a lane browses, a plan's approval.
+    if (typeof choice === "object" && choice !== null && "say" in choice) {
+      const said = choice as { say: string; decision: "allow" | "deny" };
+      return [`${base}/approve/answer`, { id: card.id, decision: said.decision, session: card.session_id, rules: [], scope: "once", answer: said.say }];
+    }
     if (question) {
       const text = Object.entries((choice as { answers: Record<string, string> }).answers).map(([q, a]) => `${q}: ${a}`).join("\n");
       return [`${base}/approve/answer`, { id: card.id, decision: "deny", session: card.session_id, rules: [], scope: "session", answer: text }];
@@ -610,6 +640,16 @@ export function start(pairing: Pairing | "bad" | undefined, seams: Seams): Contr
       })();
       return () => ((stopped = true), stream.stop());
     },
+    async act<T>(path: string, body: unknown) {
+      const open = store.get().open;
+      if (!open) throw new Error("No lane is open.");
+      try {
+        return await calls.post<T>(`/p/${open.project}${path}`, body);
+      } catch (why) {
+        throw new Error(said(why, "The connection dropped."));
+      }
+    },
+    protectedLink: () => !kept.direct || tailnet(kept.address ?? "") || !!seams.trusted?.(),
     async term(act) {
       const open = store.get().open;
       if (!open) return;

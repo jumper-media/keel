@@ -55,6 +55,24 @@ pub fn run() {
         .plugin(tauri_plugin_barcode_scanner::init())
         .plugin(tauri_plugin_oya::init());
     builder
+        // The window is built here rather than from the configuration, for one thing only: on
+        // an iPhone the web view puts a bar of its own above the keyboard (previous, next,
+        // Done), and with a hardware keyboard that bar floats over the bottom of the screen,
+        // on top of the app's own controls. A window built here can be given none.
+        .setup(|app| {
+            let config = app
+                .config()
+                .app
+                .windows
+                .first()
+                .cloned()
+                .ok_or("the app's window is missing from its configuration")?;
+            let window = tauri::WebviewWindowBuilder::from_config(app.handle(), &config)?;
+            #[cfg(target_os = "ios")]
+            let window = window.with_input_accessory_view_builder(|_| None);
+            window.build()?;
+            Ok(())
+        })
         .manage(std::sync::Arc::new(direct::Direct::default()))
         .invoke_handler(tauri::generate_handler![
             direct::direct_address,

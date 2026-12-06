@@ -8,15 +8,19 @@
 @import "@xterm/xterm/css/xterm.css";
 
 :root {
-  /* iOS's three background levels (system, secondary, tertiary) and its label colours. */
-  --bg: black;
-  --surface: var(--ink);
-  --raised: color-mix(in srgb, var(--paper) 11%, var(--ink));
-  --fill: color-mix(in srgb, var(--paper) 16%, transparent);
-  --separator: color-mix(in srgb, var(--paper) 20%, transparent);
-  --text: var(--paper);
-  --dim: color-mix(in srgb, var(--paper) 60%, transparent);
-  --faint: color-mix(in srgb, var(--paper) 32%, transparent);
+  /* An instrument, not a settings list: a near-black ground, three steps of elevation told by
+     lightness rather than borders, and state shown by light. Text levels are solid colours so
+     their contrast is the same on every surface. */
+  --bg: #0a0b0c;
+  --surface: #121416;
+  --e2: #1a1d20;
+  --raised: #23262a;
+  --fill: rgb(247 245 240 / 0.1);
+  --separator: rgb(247 245 240 / 0.08);
+  --text: #f7f5f0;
+  --dim: #a3a199;
+  --faint: #86847d;
+  --mono: ui-monospace, "SF Mono", SFMono-Regular, Menlo, monospace;
   --font: -apple-system, BlinkMacSystemFont, "SF Pro Text", system-ui, "Segoe UI", Roboto, sans-serif;
   /* iOS text styles. */
   --large-title: 700 2.125rem/1.2 var(--font);
@@ -423,7 +427,7 @@ button.row:active { background: var(--fill); }
 /* Terminal: the computer's own, sized to this screen and filling what the header leaves. */
 .term-pane { overflow: hidden; }
 .term-bar { display: flex; align-items: center; justify-content: space-between; gap: 12px; min-height: 36px; padding: 0 12px; font: var(--footnote); flex: none; }
-.term-frame { flex: 1; min-height: 0; overflow: hidden; background: black; padding: 0 2px; }
+.term-frame { flex: 1; min-height: 0; overflow: hidden; background: black; padding: 4px 12px 0; }
 .term-frame.dimmed { opacity: 0.5; }
 .term-frame .xterm { height: 100%; }
 /* The key row: only above the keyboard, so the terminal has the whole screen otherwise. */
@@ -448,3 +452,236 @@ button.row:active { background: var(--fill); }
 .queued-text b { font: 600 0.75rem/1 var(--font); color: var(--dim); margin-right: 8px; text-transform: uppercase; letter-spacing: 0.04em; }
 .queued button { flex: none; width: 28px; height: 28px; border-radius: 14px; display: grid; place-items: center; background: var(--fill); color: var(--dim); position: relative; }
 .queued button::after { content: ""; position: absolute; inset: -8px; }
+
+/* Browser: the lane's page as a picture. Fitted to the phone's width to watch; two and a half
+   times that while driving, in a box that pans, so a desktop page can be read and tapped. */
+.browser-pane { overflow: hidden; }
+.browser-frame { flex: 1; min-height: 0; overflow: auto; background: black; -webkit-overflow-scrolling: touch; }
+.browser-frame.dimmed { opacity: 0.5; }
+.browser-shot { position: relative; width: 100%; }
+.browser-frame.zoomed .browser-shot { width: 250%; }
+.browser-shot canvas { display: block; width: 100%; height: auto; }
+.tap-ring { position: absolute; width: 28px; height: 28px; margin: -14px 0 0 -14px; border-radius: 50%; box-shadow: 0 0 0 2px var(--accent); pointer-events: none; animation: settle 0.15s ease-out; }
+.drive-word { color: var(--dim); display: inline-flex; align-items: center; gap: 6px; }
+.drive-word.you { color: var(--warn); }
+.drive-word.you::before { content: ""; width: 6px; height: 6px; border-radius: 50%; background: currentColor; }
+.browser-foot { gap: 8px; }
+.browser-foot .note { margin: 0; padding: 4px 4px 0; }
+/* The page field sits in the composer's capsule like the message field: no box of its own. */
+.browser-foot .compose { padding: 3px 3px 3px 14px; }
+.browser-foot .term-field { flex: 1; width: 100%; border: 0; box-shadow: none; background: none; font: var(--body); }
+.browser-foot .term-field:focus, .browser-foot .term-field:focus-visible { outline: none; box-shadow: none; }
+
+/* ── Instrument ─────────────────────────────────────────────────────────────────────────────
+   Glass is for the two surfaces that float over content, the header and the bottom dock, and
+   nothing else: a tinted gradient over a blur, a highlight along its top edge, a hairline and a
+   shadow. Never on rows or cards, where a blur per row is what makes a list stutter. */
+.glass {
+  background: linear-gradient(rgb(26 29 32 / 0.72), rgb(18 20 22 / 0.82));
+  -webkit-backdrop-filter: blur(24px) saturate(160%); backdrop-filter: blur(24px) saturate(160%);
+  box-shadow: inset 0 1px 0 rgb(247 245 240 / 0.1), 0 0 0 0.5px rgb(247 245 240 / 0.12), 0 12px 32px rgb(0 0 0 / 0.5);
+}
+
+/* Home: the title is the state of things; each lane is a row with a signal on its left. */
+.home { padding-bottom: calc(env(safe-area-inset-bottom) + 112px); }
+.home-head h1 { font: 700 1.75rem/1.15 var(--font); letter-spacing: -0.02em; }
+.eyebrow { font: 0.8125rem/1.3 var(--mono); }
+.project h2 { font: 600 0.75rem/1.2 var(--mono); letter-spacing: 0.08em; text-transform: uppercase; color: var(--faint); margin: 28px 4px 10px; }
+.lanes { list-style: none; margin: 0; padding: 0; display: grid; gap: 8px; }
+.lane-row {
+  position: relative; display: flex; align-items: center; gap: 12px;
+  min-height: 60px; padding: 10px 14px 10px 17px;
+  background: var(--surface); border-radius: 14px; overflow: hidden;
+  color: var(--text); text-decoration: none;
+  transition: transform 0.12s ease, background 0.12s ease;
+}
+a.lane-row:active { transform: scale(0.985); background: var(--e2); }
+/* The rail: lit when the lane is doing something or wants something, dark when it is at rest. */
+.lane-row::before { content: ""; position: absolute; left: 0; top: 0; bottom: 0; width: 3px; background: transparent; }
+.lane-row.working::before { background: var(--accent); }
+.lane-row.needs::before { background: var(--warn); }
+.lane-row .row-title { font: 600 1.0625rem/1.25 var(--font); }
+.lane-row .row-sub { font: 0.8125rem/1.35 var(--mono); color: var(--dim); }
+.lane-row.needs .row-sub { color: var(--warn); }
+.lane-row.idle .row-title { color: var(--dim); font-weight: 400; }
+.lane-row.closed .row-title { color: var(--faint); font-weight: 400; }
+.lane-row.closed .row-sub { color: var(--faint); }
+/* Working is a light that breathes, not a wheel that spins. */
+.pulse { flex: none; width: 8px; height: 8px; border-radius: 50%; background: var(--accent); box-shadow: 0 0 10px var(--accent); animation: breathe 1.6s ease-in-out infinite; }
+.pulse.needs { background: var(--warn); box-shadow: 0 0 10px var(--warn); animation: none; }
+@keyframes breathe { 0%, 100% { opacity: 1; } 50% { opacity: 0.35; } }
+.home.away .lane-row { opacity: 0.6; }
+.home.away .lane-row::before { background: var(--faint); }
+.home .notice .tile { background: var(--e2); color: var(--dim); }
+
+/* The dock: what to look at, and the one thing to do next, where a thumb already is. */
+.dock-bar {
+  position: fixed; z-index: 4; left: 12px; right: 12px; bottom: calc(env(safe-area-inset-bottom) + 12px);
+  display: flex; align-items: center; gap: 8px; padding: 6px; border-radius: 22px;
+}
+.switch { flex: 1; display: flex; gap: 2px; padding: 2px; background: rgb(0 0 0 / 0.28); border-radius: 16px; }
+.switch button { flex: 1; min-height: 44px; padding: 0 10px; border-radius: 14px; background: none; color: var(--dim); font: 600 0.9375rem/1 var(--font); display: inline-flex; align-items: center; justify-content: center; gap: 6px; }
+.switch button[aria-selected="true"] { background: var(--raised); color: var(--text); }
+.switch .count { font: 600 0.75rem/1 var(--mono); padding: 3px 6px; border-radius: 99px; background: var(--warn); color: #1a1a1a; }
+.next { flex: none; min-height: 48px; padding: 0 18px; border-radius: 16px; background: var(--accent); color: #1a1a1a; font: 600 0.9375rem/1 var(--font); text-decoration: none; display: inline-flex; align-items: center; }
+.next:active { transform: scale(0.97); }
+@media (prefers-reduced-motion: reduce) { .pulse { animation: none; } .lane-row { transition: none; } }
+
+/* Lane: a slim glass header, content, and at the bottom the field over the switch between views. */
+.bar.glass { background: linear-gradient(rgb(26 29 32 / 0.72), rgb(18 20 22 / 0.82)); box-shadow: inset 0 -0.5px 0 rgb(247 245 240 / 0.1); }
+.bar-row { min-height: 48px; }
+.bar-title p { font: 0.75rem/1.3 var(--mono); }
+.bar .status-word { font: 600 0.75rem/1 var(--mono); padding: 5px 9px; border-radius: 99px; background: var(--e2); }
+.bar .status-word.working { color: var(--accent); }
+.lane-tabs { flex: none; display: flex; gap: 2px; padding: 6px 8px calc(env(safe-area-inset-bottom) + 6px); border-radius: 22px 22px 0 0; }
+.lane-tabs button { flex: 1; min-height: 46px; padding: 4px 2px; border-radius: 14px; background: none; color: var(--faint); display: grid; justify-items: center; align-content: center; gap: 3px; font: 600 0.6875rem/1 var(--font); }
+.lane-tabs button[aria-selected="true"] { color: var(--text); background: rgb(247 245 240 / 0.07); }
+.lane-tabs button[aria-selected="true"] .icon { color: var(--accent); }
+.lane-tabs button:active { transform: scale(0.96); }
+/* The field sits on the switch, so the phone's home indicator is the switch's to clear. */
+.lane .composer, .lane .term-keys { padding-bottom: 8px; }
+.kb .lane-tabs { display: none; }
+.kb .lane .composer, .kb .lane .term-keys { padding-bottom: 6px; }
+/* Content: your words in a quiet bubble, the agent's flat on the ground, code a step up. */
+.prompt { background: var(--e2); }
+.code, .prose code { background: var(--e2); }
+.calls { background: var(--surface); }
+.compose { background: var(--e2); box-shadow: none; }
+/* The field is flat: the header and the switch are the two glass surfaces, and a third blur
+   under a scrolling conversation is the one that costs frames. */
+.composer { background: var(--bg); -webkit-backdrop-filter: none; backdrop-filter: none; box-shadow: none; }
+/* The dock's words stay on one line: the switch gives the room, the button keeps its own. */
+.switch button { white-space: nowrap; font-size: 0.875rem; padding: 0 8px; }
+.next { white-space: nowrap; padding: 0 16px; }
+
+/* Under the live lanes, a hairline, then the rest: a plain list divided by hairlines, so what is
+   running is the only thing on the screen that looks like a card. */
+.rest-rule { height: 0.5px; border: 0; background: var(--separator); margin: 14px 4px 4px; }
+.lanes.rest { gap: 0; }
+.lanes.rest .lane-row { background: none; border-radius: 0; min-height: 52px; padding: 8px 4px; }
+.lanes.rest .lane-row::before { display: none; }
+.lanes.rest li + li .lane-row { box-shadow: inset 0 0.5px 0 var(--separator); }
+.lanes.rest a.lane-row:active { background: var(--surface); transform: none; }
+
+/* A heading takes focus only so a screen reader says where the screen is; it is not a control,
+   and a ring around it reads as one. */
+[tabindex="-1"]:focus, [tabindex="-1"]:focus-visible { outline: none; box-shadow: none; }
+
+/* A commit: what it says, then its files, each opening to its diff in place. */
+.commit-head { padding: 14px 16px 10px; display: grid; gap: 4px; position: sticky; left: 0; }
+.commit-subject { font: 600 1.0625rem/1.3 var(--font); }
+.commit-file { min-width: max-content; }
+.commit-file > .row { position: sticky; left: 0; width: 100vw; max-width: 100vw; box-shadow: inset 0 0.5px 0 var(--separator); gap: 10px; }
+.commit-file .chevron { transition: transform 0.18s ease; }
+.commit-file .chevron.open { transform: rotate(90deg); }
+.sub-title.mono { font: 600 0.875rem/1 var(--mono); }
+.row.commit { padding: 8px 14px; }
+
+/* The Browser tab with no page: what it is for, and requests that get one opened. */
+.term-bar { gap: 12px; }
+.term-bar .link { white-space: nowrap; flex: none; }
+.term-bar > span { min-width: 0; }
+.browser-empty { padding: 28px 20px; display: grid; gap: 10px; justify-items: start; }
+.empty-mark { width: 52px; height: 52px; border-radius: 16px; display: grid; place-items: center; background: var(--e2); color: var(--accent); margin-bottom: 6px; }
+.browser-empty h2 { font: 700 1.25rem/1.25 var(--font); letter-spacing: -0.01em; }
+.browser-empty p { color: var(--dim); font: var(--subhead); line-height: 1.45; }
+.browser-empty .eg { color: var(--text); font-weight: 600; margin-top: 8px; }
+.browser-empty ul { list-style: none; margin: 0; padding: 0; display: grid; gap: 8px; width: 100%; }
+.browser-empty li button { width: 100%; min-height: 48px; padding: 10px 12px 10px 14px; border-radius: 14px; background: var(--surface); color: var(--text); font: var(--subhead); text-align: left; display: flex; align-items: center; justify-content: space-between; gap: 10px; }
+.browser-empty li button .icon { color: var(--faint); flex: none; }
+.browser-empty li button:active { background: var(--e2); transform: scale(0.985); }
+
+/* The lane's header: back, the mark of what drives it, its name over where it runs, and its
+   state as a chip with a light in it. */
+.bar-row { gap: 10px; min-height: 56px; padding: 4px 12px 6px 0; }
+.back { width: 40px; margin-right: -6px; }
+.mark { flex: none; width: 34px; height: 34px; border-radius: 10px; display: grid; place-items: center; background: var(--e2); color: var(--text); box-shadow: inset 0 0 0 0.5px rgb(247 245 240 / 0.1); }
+.bar-title h1 { font: 600 1.0625rem/1.2 var(--font); letter-spacing: -0.01em; }
+.bar-title p { font: 0.75rem/1.35 var(--mono); color: var(--dim); }
+.chip { flex: none; display: inline-flex; align-items: center; gap: 6px; height: 28px; padding: 0 10px; border-radius: 99px; background: var(--e2); color: var(--dim); font: 600 0.75rem/1 var(--mono); }
+.chip .light { width: 7px; height: 7px; border-radius: 50%; background: var(--faint); }
+.chip.working { color: var(--accent); }
+.chip.working .light { background: var(--accent); box-shadow: 0 0 8px var(--accent); animation: breathe 1.6s ease-in-out infinite; }
+.chip.needs { color: var(--warn); }
+.chip.needs .light { background: var(--warn); box-shadow: 0 0 8px var(--warn); }
+.lane-row .mark { width: 32px; height: 32px; }
+.lane-row.idle .mark, .lane-row.closed .mark { color: var(--dim); }
+.lanes.rest .lane-row .mark { background: none; box-shadow: none; width: 24px; }
+@media (prefers-reduced-motion: reduce) { .chip.working .light { animation: none; } }
+
+/* The brand: Oya's rings on the app's own ink tile where the app introduces itself, and a
+   quiet line of mark and name at the top of the lanes. */
+.app-tile { background: #1a1a1a; box-shadow: inset 0 0 0 0.5px rgb(247 245 240 / 0.14), 0 14px 36px rgb(0 0 0 / 0.5), 0 0 44px rgb(205 240 30 / 0.14); }
+.brand { display: flex; align-items: center; gap: 8px; font: 600 0.9375rem/1 var(--font); letter-spacing: -0.01em; color: var(--text); margin-bottom: 18px; }
+.oya-mark { display: block; flex: none; }
+/* The lane's switch runs edge to edge: with rounded top corners a wedge of the page showed at
+   each end between it and the view above, most of all over the terminal's black. */
+.lane-tabs { border-radius: 0; box-shadow: inset 0 0.5px 0 rgb(247 245 240 / 0.12); }
+/* One ground for every view of a lane, so nothing changes shade behind the header or the switch. */
+.lane, .term-frame, .browser-frame { background: var(--bg); }
+
+/* Cards the phone used to hand to the computer: a plan to read, and an answer in words. */
+.plan { max-height: 38vh; overflow-y: auto; padding: 10px 12px; border-radius: 12px; background: var(--bg); }
+.field.answer { min-height: 64px; padding: 10px 12px; resize: none; font: var(--body); }
+.card-actions:not(.pair2) { grid-template-columns: 1fr; }
+
+/* Home, at the start of the lane's bar: drawn like its neighbours, set apart by a hairline. */
+.home-link { flex: 0 0 auto; min-width: 56px; min-height: 46px; padding: 4px 8px; border-radius: 14px; color: var(--faint); text-decoration: none; display: grid; justify-items: center; align-content: center; gap: 3px; font: 600 0.6875rem/1 var(--font); position: relative; margin-right: 6px; }
+.home-link::after { content: ""; position: absolute; right: -4px; top: 10px; bottom: 10px; width: 0.5px; background: var(--separator); }
+.home-link:active { transform: scale(0.96); color: var(--text); }
+
+/* The rest, as a list that is plainly a list of lanes: one surface, hairlines between rows, the
+   mark at the left and a chevron at the right. Quieter than a live lane's card, never bare text. */
+.rest-rule { margin: 16px 4px 12px; }
+.lanes.rest { background: var(--surface); border-radius: 14px; overflow: hidden; }
+.lanes.rest .lane-row { min-height: 56px; padding: 9px 12px 9px 12px; gap: 12px; }
+.lanes.rest li + li .lane-row { box-shadow: none; }
+.lanes.rest li + li::before { content: ""; display: block; height: 0.5px; margin-left: 56px; background: var(--separator); }
+.lanes.rest .lane-row .mark { background: var(--e2); box-shadow: inset 0 0 0 0.5px rgb(247 245 240 / 0.08); width: 32px; }
+.lanes.rest .lane-row.idle .row-title { color: var(--text); }
+.lanes.rest a.lane-row:active { background: var(--e2); }
+.lane-row .chevron { flex: none; color: var(--faint); }
+
+/* Tool calls: one mono line each, like a log; a long quiet run folds to a single line. */
+.calls { border-radius: 14px; overflow: hidden; }
+.call-row { min-height: 40px; padding: 0 12px; gap: 10px; font: 0.8125rem/1.3 var(--mono); }
+.call-tool { font-weight: 600; color: var(--text); flex: none; }
+.call-subject { color: var(--dim); min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.call-count { flex: none; font: 600 0.6875rem/1 var(--mono); padding: 3px 7px; border-radius: 99px; background: var(--e2); color: var(--dim); }
+.call + .call, .fold + .call { box-shadow: inset 0 0.5px 0 var(--separator); }
+.glyph .pulse { width: 7px; height: 7px; }
+.calls.inside { margin: 4px 0; background: var(--bg); }
+/* Code: a step up from the ground, with Copy where a thumb finds it. */
+.codeblock { position: relative; }
+.codeblock .code { padding-right: 64px; }
+.copy { position: absolute; top: 6px; right: 6px; min-height: 28px; padding: 0 10px; border-radius: 8px; background: var(--raised); color: var(--dim); font: 600 0.6875rem/1 var(--mono); }
+.copy::after { content: ""; position: absolute; inset: -8px; }
+.copy:active { color: var(--text); transform: scale(0.96); }
+/* Saved prompts: a row that scrolls sideways above an empty field. */
+.prompts { display: flex; gap: 6px; overflow-x: auto; padding: 0 4px; scrollbar-width: none; }
+.prompts::-webkit-scrollbar { display: none; }
+.prompts button { flex: none; min-height: 34px; padding: 0 12px; border-radius: 17px; background: var(--surface); color: var(--dim); font: 0.8125rem/1 var(--font); white-space: nowrap; position: relative; box-shadow: inset 0 0 0 0.5px var(--separator); }
+.prompts button::after { content: ""; position: absolute; inset: -5px 0; }
+.prompts button:active { color: var(--text); background: var(--e2); }
+/* The approval: a sheet above the field, the decision in thumb reach, Deny as quiet red text. */
+.card { background: var(--raised); border-radius: 22px; box-shadow: inset 0 1px 0 rgb(247 245 240 / 0.08), 0 -8px 28px rgb(0 0 0 / 0.45); animation: rise 0.32s cubic-bezier(0.2, 0.9, 0.25, 1); }
+@keyframes rise { from { transform: translateY(18px); opacity: 0; } to { transform: none; opacity: 1; } }
+.card .tile { background: var(--warn); color: #1a1a1a; }
+.card-actions button.wide { min-height: 50px; border-radius: 14px; }
+.card-actions button.danger { background: none; color: var(--del); }
+.card-body .code { background: var(--bg); font: 0.8125rem/1.5 var(--mono); }
+/* A long name takes a second line before the state chip is allowed to cut it. */
+.bar-title h1 { white-space: normal; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; line-height: 1.18; }
+@media (prefers-reduced-motion: reduce) { .card { animation: none; } }
+/* Prose is one column no wider than the screen: a code block scrolls inside its own box and
+   never widens the text beside it (which also pushed its Copy button off the edge). */
+.prose { grid-template-columns: minmax(0, 1fr); }
+.codeblock { min-width: 0; max-width: 100%; }
+.codeblock .code { overflow-x: auto; max-width: 100%; }
+.turn > * { min-width: 0; }
+
+/* A terminal still replaying and resizing is kept out of sight, in its place, until it rests. */
+.term-frame.settling { visibility: hidden; }
+.term-opening { position: absolute; left: 0; right: 0; z-index: 1; }
+.term-pane { position: relative; }
+.term-frame { animation: settle 0.16s ease-out; }

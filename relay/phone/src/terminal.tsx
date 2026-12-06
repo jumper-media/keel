@@ -4,6 +4,8 @@
 import { Terminal as Xterm } from "@xterm/xterm";
 import { useEffect, useRef, useState } from "preact/hooks";
 import type { Controller, LaneInfo } from "./controller";
+import { Spinner } from "./icons";
+import { plain } from "./glyphs";
 import { Keys } from "./keys";
 
 /** The size text is drawn at, in CSS pixels: the smallest that reads comfortably on a phone. */
@@ -15,6 +17,15 @@ const SETTLE_MS = 150;
 /** Never asked for: a terminal too small to draw a prompt in. */
 const FEWEST = { cols: 20, rows: 6 };
 const CTRL_MASK = 0x1f;
+/** How long the terminal must be quiet before it is shown, and the longest it is kept back. */
+const QUIET_MS = 260;
+const SETTLE_CEILING_MS = 2500;
+/** The terminal's font: one every iPhone and Android has, so what is measured is what is drawn. */
+const FONT = "Menlo, ui-monospace, SFMono-Regular, monospace";
+/** Characters measured at once, to average out rounding. */
+const PROBE = 40;
+/** The frame's side padding in CSS pixels (`.term-frame`). */
+const FRAME_PAD = 12;
 /** The least a keyboard takes of the screen's height, in CSS pixels: less is a toolbar. */
 const KEYBOARD_PX = 120;
 
@@ -75,12 +86,28 @@ function adoptStyles(host: HTMLElement): () => void {
   };
 }
 
-/** The grid that fills `frame` at the emulator's own cell size. */
+/** How wide one character is really drawn, in CSS pixels: measured from text in the terminal's
+ *  own font. The emulator's own figure was narrower than an iPhone draws the font, so a grid
+ *  worked out from it was a few columns too wide and every long line ran off the right edge. */
+function drawnWidth(host: HTMLElement): number {
+  const probe = document.createElement("span");
+  probe.textContent = "W".repeat(PROBE);
+  Object.assign(probe.style, { position: "absolute", visibility: "hidden", whiteSpace: "pre", font: `${FONT_PX}px ${FONT}`, letterSpacing: "0" });
+  host.appendChild(probe);
+  const wide = probe.getBoundingClientRect().width / PROBE;
+  probe.remove();
+  return wide;
+}
+
+/** The grid that fills `frame`: by the wider of the emulator's cell and the drawn character,
+ *  inside the frame's padding, and one column short so the last one is never under the edge. */
 function gridFor(frame: HTMLElement, term: Xterm): { cols: number; rows: number } | undefined {
   const screen = frame.querySelector<HTMLElement>(".xterm-screen");
   if (!screen?.offsetWidth || !screen.offsetHeight) return undefined;
-  const cell = { wide: screen.offsetWidth / term.cols, tall: screen.offsetHeight / term.rows };
-  return { cols: Math.max(FEWEST.cols, Math.floor(frame.clientWidth / cell.wide)), rows: Math.max(FEWEST.rows, Math.floor(frame.clientHeight / cell.tall)) };
+  const wide = Math.max(screen.offsetWidth / term.cols, drawnWidth(frame));
+  const tall = screen.offsetHeight / term.rows;
+  const room = frame.clientWidth - FRAME_PAD * 2;
+  return { cols: Math.max(FEWEST.cols, Math.floor(room / wide) - 1), rows: Math.max(FEWEST.rows, Math.floor(frame.clientHeight / tall)) };
 }
 
 export default function TerminalPane({ app, lane, online }: { app: Controller; lane: LaneInfo; online: boolean }) {
@@ -92,9 +119,10 @@ export default function TerminalPane({ app, lane, online }: { app: Controller; l
   const [why, setWhy] = useState("");
   const [again, setAgain] = useState(0);
   const [keyboard, setKeyboard] = useState(false);
+  const [settled, setSettled] = useState(false);
   const arm = (on: boolean) => ((ctrl.current = on), setHeld(on));
   useEffect(() => {
-    const xterm = new Xterm({ fontSize: FONT_PX, fontFamily: "ui-monospace, SFMono-Regular, Menlo, monospace", scrollback: SCROLLBACK, cursorBlink: true, theme: { background: "#000000", foreground: "#ededea", cursor: "#cdee1f" } });
+    const xterm = new Xterm({ fontSize: FONT_PX, fontFamily: FONT, scrollback: SCROLLBACK, cursorBlink: true, theme: { background: "#0a0b0c", foreground: "#ededea", cursor: "#cdee1f" } });
     term.current = xterm;
     xterm.open(frame.current!);
     const unadopt = adoptStyles(frame.current!);
@@ -124,22 +152,22 @@ export default function TerminalPane({ app, lane, online }: { app: Controller; l
       else typed += data.replace(/\r?\n/g, "\r");
       void flush();
     });
-    // The key row belongs to the keyboard: there while the terminal has it, gone otherwise.
+    // The key row is for the on-screen keyboard, which has no esc, ctrl, tab or arrows. It
+    // shows while that keyboard is taking up screen, and never for a hardware keyboard, which
+    // has those keys and takes up none.
     const field = xterm.textarea;
-    const focused = () => setKeyboard(true);
-    const blurred = () => setKeyboard(false);
-    field?.addEventListener("focus", focused);
-    field?.addEventListener("blur", blurred);
-    // And by what the keyboard does to the screen: a focus the phone did not report still
-    // shows as the visible part getting shorter, and the row must not be lost to that.
     const view = window.visualViewport;
-    const covered = () => view && setKeyboard((now) => now || window.innerHeight - view.height > KEYBOARD_PX || document.activeElement === field);
+    const covered = () => setKeyboard(!!view && window.innerHeight - view.height > KEYBOARD_PX);
+    const blurred = () => setKeyboard(false);
     view?.addEventListener("resize", covered);
+    field?.addEventListener("blur", blurred);
     // The terminal is sized to this screen, and again whenever the room changes.
     let asked = "";
     let settle: ReturnType<typeof setTimeout> | undefined;
     const fit = () => {
       clearTimeout(settle);
+      clearTimeout(quiet);
+      clearTimeout(ceiling);
       settle = setTimeout(() => {
         const grid = frame.current && gridFor(frame.current, xterm);
         if (!grid || `${grid.cols}x${grid.rows}` === asked) return;
@@ -149,6 +177,18 @@ export default function TerminalPane({ app, lane, online }: { app: Controller; l
     };
     const sized = typeof ResizeObserver === "undefined" ? undefined : new ResizeObserver(fit);
     sized?.observe(frame.current!);
+    // Opening a terminal is a replay of what it last wrote, then a resize to this screen and a
+    // redraw: drawn as it happened, that was the screen scrolling about before it came to rest.
+    // It is shown once it has been quiet for a moment, or after a ceiling if it never is.
+    setSettled(false);
+    // Decoded as a stream, so a character split across two chunks is still one character.
+    const decoder = new TextDecoder();
+    let quiet: ReturnType<typeof setTimeout> | undefined;
+    const ceiling = setTimeout(() => setSettled(true), SETTLE_CEILING_MS);
+    const settling = () => {
+      clearTimeout(quiet);
+      quiet = setTimeout(() => (xterm.scrollToBottom(), setSettled(true)), QUIET_MS);
+    };
     const stop = app.watch(
       `/api/term/watch?lane=${encodeURIComponent(lane.id)}`,
       (event) => {
@@ -157,9 +197,10 @@ export default function TerminalPane({ app, lane, online }: { app: Controller; l
           xterm.resize(size.cols, size.rows);
           setState("live");
           fit();
+          settling();
         } else if (event.event === "reset") xterm.reset();
-        else if (event.event === "out") xterm.write(bytes(event.data));
-        else if (event.event === "ended") setState("ended");
+        else if (event.event === "out") (xterm.write(plain(decoder.decode(bytes(event.data), { stream: true }))), settling());
+        else if (event.event === "ended") (setState("ended"), setSettled(true));
       },
       (reason) => {
         setWhy(reason ?? "");
@@ -170,7 +211,6 @@ export default function TerminalPane({ app, lane, online }: { app: Controller; l
       stop();
       clearTimeout(settle);
       view?.removeEventListener("resize", covered);
-      field?.removeEventListener("focus", focused);
       field?.removeEventListener("blur", blurred);
       sized?.disconnect();
       typing.dispose();
@@ -187,7 +227,8 @@ export default function TerminalPane({ app, lane, online }: { app: Controller; l
           {state !== "opening" && <button class="link" onClick={() => setAgain((n) => n + 1)}>Try again</button>}
         </div>
       )}
-      <div class={`term-frame${live ? "" : " dimmed"}`} ref={frame} onClick={() => term.current?.focus()} />
+      {state === "live" && !settled && <p class="connecting pad term-opening" role="status"><Spinner />Opening the terminal…</p>}
+      <div class={`term-frame${live ? "" : " dimmed"}${settled ? "" : " settling"}`} ref={frame} onClick={() => term.current?.focus()} />
       {keyboard && (
         <footer class="term-keys">
           <Keys app={app} disabled={!live} ctrl={held} setCtrl={arm} />

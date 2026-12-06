@@ -10,6 +10,10 @@ class Drawn {
   private walk(node: ComponentChildren, into: VNode[]) {
     if (Array.isArray(node)) return node.forEach((n) => this.walk(n, into));
     if (!node || typeof node !== "object" || !("props" in node)) return;
+    // A code block is a component of its own (it carries the Copy button); what it draws for
+    // the code is a `pre` holding it, and that is what these tests ask about.
+    const code = typeof node.type === "function" ? (node.props as { code?: unknown }).code : undefined;
+    if (typeof code === "string") return void into.push({ ...node, type: "pre", props: { children: code } } as VNode);
     into.push(node);
     this.walk((node.props as { children?: ComponentChildren }).children, into);
   }
@@ -91,4 +95,32 @@ test("a changed file is one letter, and a commit says how long ago", async () =>
   expect(ago(1000, 1030)).toBe("just now");
   expect(ago(1000, 1000 + 7200)).toBe("2h ago");
   expect(ago(1000, 1000 + 3 * 86_400)).toBe("3d ago");
+});
+
+test("a permission to open a web page is answered on the phone, and only a runtime's form is not", async () => {
+  const { computerOnly } = await import("../src/cards");
+  const card = (more: Record<string, unknown>) => ({ id: "c", lane: "l", tool: "mcp__keel__browser_open", command: "", session_id: "s", input: { url: "https://example.com" }, ...more });
+  expect(computerOnly(card({}))).toBe(false);
+  expect(computerOnly(card({ provider: "runtime" }))).toBe(true);
+  expect(computerOnly(card({ tool: "BrowserChoice", input: { oya: "installed" } }))).toBe(false);
+  expect(computerOnly(card({ tool: "ExitPlanMode", input: { plan: "## Do it" } }))).toBe(false);
+});
+
+test("the line under the title adds what the title did not say, and never repeats it", async () => {
+  const { headline, summary } = await import("../src/home");
+  const lane = (id: string, running: boolean) => ({ id, title: id, agent: "", interface: "chat", known: true, isolated: false, elsewhere: false, running });
+  const project = { id: "p", name: "p", lanes: [lane("a", false), lane("b", true), lane("c", false)], needs: ["a"] };
+  expect(headline([project])).toBe("1 needs you");
+  expect(summary([project])).toBe("1 working · 1 idle");
+  const quiet = { ...project, needs: [], lanes: [lane("a", false)] };
+  expect(headline([quiet])).toBe("All quiet");
+  expect(summary([quiet])).toBe("");
+});
+
+test("a terminal's emoji-drawn symbols become their plain forms, one for one", async () => {
+  const { plain } = await import("../src/glyphs");
+  expect(plain("\u23FA I read all four files")).toBe("\u25CF I read all four files");
+  // With the emoji selector after it too, and still one cell for one cell.
+  expect(plain("\u23FA\uFE0F x")).toBe("\u25CF x");
+  expect(plain("plain text stays")).toBe("plain text stays");
 });

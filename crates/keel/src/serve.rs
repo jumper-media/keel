@@ -1200,6 +1200,19 @@ async fn serve(state: AppState, port: u16) -> Result<()> {
         .route("/api/term/ws", get(crate::term::ws))
         .route("/api/term/send", axum::routing::post(crate::term::send))
         .route("/api/term/watch", get(crate::term::watch))
+        .route("/api/browser/watch", get(crate::browser::drive::watch))
+        .route(
+            "/api/browser/drive/take",
+            axum::routing::post(crate::browser::drive::take),
+        )
+        .route(
+            "/api/browser/drive/release",
+            axum::routing::post(crate::browser::drive::give),
+        )
+        .route(
+            "/api/browser/drive/input",
+            axum::routing::post(crate::browser::drive::input),
+        )
         .route("/api/stream", get(crate::tunnel::ws))
         .route("/api/monitors", get(crate::monitor::api_list))
         .route(

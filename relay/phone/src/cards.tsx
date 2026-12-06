@@ -1,9 +1,10 @@
-// The cards that hold a turn until the person answers: a permission, a question, or one the
-// phone cannot answer and says so.
+// The cards that hold a turn until the person answers: a permission, a question, where a lane
+// browses, a plan to approve. Only a form the computer's window has to draw is left to it.
 import type { ComponentChildren } from "preact";
 import { useState } from "preact/hooks";
 import type { Pending } from "./fold";
 import { Icon } from "./icons";
+import { Markdown } from "./markdown";
 import { Clipped } from "./turn";
 
 /** How many lines of a command are drawn before "Show all". */
@@ -11,8 +12,12 @@ const COMMAND_LINES = 6;
 const QUESTION = "AskUserQuestion";
 /** The choices that say no, drawn red; every other choice allows something, whatever its wording. */
 const REFUSALS = new Set(["deny", "decline", "cancel", "abort"]);
-/** Cards whose answer needs something only the computer's window draws. */
-const COMPUTER_ONLY = new Set(["ExitPlanMode", "BrowserChoice"]);
+const PLAN = "ExitPlanMode";
+const BROWSER = "BrowserChoice";
+/** What approving a plan answers with; the computer reads it as "approved", not as words. */
+const PLAN_APPROVED = "keel:plan-approved";
+/** What is sent next, once a plan is approved: the turn that builds it. */
+const BUILD_IT = "Implement the plan I approved in Oya Factory. Proceed with the changes and verify them.";
 
 interface Question {
   id?: string;
@@ -26,21 +31,26 @@ const questions = (card: Pending): Question[] => {
   return Array.isArray(asked) ? asked.filter((q): q is Question => !!q && typeof q.question === "string") : [];
 };
 
-/** Whether this card is one a phone cannot answer: a plan, a browser choice, a form to fill. */
+/** Whether this card is one a phone cannot answer: a form to fill in, or a question it cannot read. */
 export function computerOnly(card: Pending): boolean {
   const input = card.input ?? {};
-  const form = "requestedSchema" in input || typeof input.url === "string";
-  const asked = questions(card);
-  // A question with nothing to tap (free text, or one this page cannot read) has no answer here.
-  const open = asked.some((q) => !q.options?.length) || ((card.tool === QUESTION || card.kind === "question") && !asked.length);
-  return COMPUTER_ONLY.has(card.tool) || form || open;
+  // A form comes only from an agent's own runtime (`provider`). Without that test, a
+  // permission to open a web page was taken for one: its input has a `url` too, and every
+  // "open this site" approval was sent to the computer with nothing to tap.
+  const form = !!card.provider && ("requestedSchema" in input || typeof input.url === "string");
+  const unread = (card.tool === QUESTION || card.kind === "question") && !questions(card).length;
+  return form || unread;
 }
 
 type Answer = (card: Pending, choice: unknown) => Promise<void>;
+/** Send words in the lane, as the message field does: what follows an approved plan. */
+type Send = (text: string) => Promise<boolean>;
 
 function Questions({ card, answer, head }: { card: Pending; answer: Answer; head: ComponentChildren }) {
   const asked = questions(card);
   const [picked, setPicked] = useState<Record<number, string[]>>({});
+  // A question with nothing to tap is answered in words.
+  const write = (i: number, words: string) => setPicked({ ...picked, [i]: words.trim() ? [words] : [] });
   const [busy, setBusy] = useState(false);
   const send = async (picks: Record<number, string[]>) => {
     setBusy(true);
@@ -65,9 +75,10 @@ function Questions({ card, answer, head }: { card: Pending; answer: Answer; head
           {q.options?.map((option) => (
             <button key={option.label} class="wide" aria-pressed={!!picked[i]?.includes(option.label)} onClick={() => pick(i, option.label)}>{option.label}</button>
           ))}
+          {!q.options?.length && <textarea class="field answer" rows={2} aria-label={q.question} placeholder="Your answer" value={picked[i]?.[0] ?? ""} onInput={(e) => write(i, (e.target as HTMLTextAreaElement).value)} />}
         </fieldset>
       ))}
-      actions={(asked.length > 1 || asked[0]?.multiSelect) && [<button key="send" class="wide primary" disabled={!whole || busy} onClick={() => void send(picked)}>Send answer</button>]}
+      actions={(asked.length > 1 || asked[0]?.multiSelect || !asked[0]?.options?.length) && [<button key="send" class="wide primary" disabled={!whole || busy} onClick={() => void send(picked)}>Send answer</button>]}
     />
   );
 }
@@ -96,7 +107,53 @@ function Permission({ card, answer, head }: { card: Pending; answer: Answer; hea
   );
 }
 
+/** Where the lane's agent browses: the same two choices the computer's card offers. */
+function Browser({ card, answer, head }: { card: Pending; answer: Answer; head: ComponentChildren }) {
+  const [busy, setBusy] = useState(false);
+  const installed = card.input?.oya === "installed";
+  const choose = async (say: string) => {
+    setBusy(true);
+    await answer(card, { say, decision: "allow" });
+    setBusy(false);
+  };
+  return (
+    <Body
+      head={head}
+      main={<p class="dim small">Inside Oya Factory keeps sign-ins with this project. Oya Browser uses the accounts you are already signed in to on the computer, and is the one you can type into from this phone. Saved for this lane.</p>}
+      actions={[
+        <button key="oya" class="wide primary" disabled={busy} onClick={() => void choose(installed ? "local_oya" : "install_oya")}>{installed ? "Your Oya Browser" : "Install Oya Browser"}</button>,
+        <button key="in" class="wide" disabled={busy} onClick={() => void choose("embedded")}>Inside Oya Factory</button>,
+      ]}
+    />
+  );
+}
+
+/** A plan to read and approve. Approving answers the card and sends the turn that builds it,
+ *  which waits its turn behind the one that is ending. */
+function Plan({ card, answer, send, head }: { card: Pending; answer: Answer; send?: Send; head: ComponentChildren }) {
+  const [busy, setBusy] = useState(false);
+  const plan = typeof card.input?.plan === "string" ? card.input.plan : "";
+  const decide = async (approved: boolean) => {
+    setBusy(true);
+    await answer(card, { say: approved ? PLAN_APPROVED : "", decision: "deny" });
+    if (approved) await send?.(plan ? `${BUILD_IT}\n\n${plan}` : BUILD_IT);
+    setBusy(false);
+  };
+  return (
+    <Body
+      head={head}
+      main={plan ? <div class="plan"><Markdown text={plan} /></div> : <p class="dim">The plan is in the conversation above.</p>}
+      actions={[
+        <button key="yes" class="wide primary" disabled={busy} onClick={() => void decide(true)}>Approve and build</button>,
+        <button key="no" class="wide" disabled={busy} onClick={() => void decide(false)}>Keep planning</button>,
+      ]}
+    />
+  );
+}
+
 function title(card: Pending): string {
+  if (card.tool === BROWSER) return "Where should this lane browse?";
+  if (card.tool === PLAN && !card.provider) return "The agent has a plan";
   if (card.tool === QUESTION || card.kind === "question") return "The agent has a question";
   if (computerOnly(card)) return "The agent is waiting for you";
   return card.tool === "Bash" || card.command ? "The agent wants to run a command" : `The agent wants to use ${card.tool}`;
@@ -113,7 +170,7 @@ function Body({ head, main, actions }: { head: ComponentChildren; main: Componen
   );
 }
 
-export function Card({ card, answer }: { card: Pending; answer: Answer }) {
+export function Card({ card, answer, send }: { card: Pending; answer: Answer; send?: Send }) {
   const question = card.tool === QUESTION || card.kind === "question";
   const head = (
     <div class="card-head">
@@ -127,7 +184,11 @@ export function Card({ card, answer }: { card: Pending; answer: Answer }) {
   return (
     <section class="card" aria-labelledby={`card-${card.id}`}>
       {computerOnly(card) ? (
-        <Body head={head} main={<p class="dim">Answer this on the computer.</p>} />
+        <Body head={head} main={<p class="dim">This one is a form the computer has to show. Answer it there.</p>} />
+      ) : card.tool === BROWSER ? (
+        <Browser card={card} answer={answer} head={head} />
+      ) : card.tool === PLAN && !card.provider ? (
+        <Plan card={card} answer={answer} send={send} head={head} />
       ) : question ? (
         <Questions card={card} answer={answer} head={head} />
       ) : (

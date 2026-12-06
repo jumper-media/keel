@@ -887,6 +887,12 @@ mod tests {
             // read another lane's screen or press keys in it.
             "/api/term/send",
             "/api/term/watch",
+            // Watching a lane's browser and driving it: the agent must not see another lane's
+            // page, take the browser from itself, or type into it.
+            "/api/browser/watch",
+            "/api/browser/drive/take",
+            "/api/browser/drive/input",
+            "/api/browser/drive/release",
             "/api/chat",
             "/api/state",
         ] {

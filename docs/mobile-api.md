@@ -104,6 +104,10 @@ The streams worth knowing:
 | `/api/term/ws` | A terminal, over WebSocket. A text frame is the tab title, not output. |
 | `POST /api/term/send` `{lane, text, attachments}` or `{lane, key}` | Types `text` into the agent terminal the window has open for `lane` and presses Enter, naming any `attachments` uploaded through `/api/attach`. With `key` it presses one named key instead: `interrupt`, `esc`, `tab`, `enter`, `up`, `down`, `left`, `right`, or `ctrl-a` to `ctrl-z`. `409` when no terminal is open for the lane, `400` for a key that is not one of these. |
 | `/api/term/watch?lane=` | What that terminal is showing, as it is written: `size` (`{cols, rows}`, first and on every resize), `out` (base64 bytes), `reset` (clear, then draw what follows) and `ended`. A screen that connects late is sent the last 256 KiB. It mirrors the window's terminal and never resizes it, so the lane's terminal must be open on the computer. |
+| `/api/browser/watch?lane=` | The page the lane's agent has open, as pictures, for as long as the stream is open: `state` (`{stream, driving}`, where `driving` is `agent`, `you`, `other` or `idle`), `frame` (`{w, h, page_w, page_h, jpeg}`, a base64 JPEG; sharper while this stream drives) and `unavailable` (`{reason}`). A picture that has not changed is not sent again. Capturing happens only while a stream is open. |
+| `POST /api/browser/drive/take` `{lane, stream}` | The person takes the lane's browser, as the stream named. Until it is given back the agent's browser calls are refused. The lease ends with the stream, after five idle minutes, or on release. `409` when another screen holds it. |
+| `POST /api/browser/drive/input` `{lane, stream, tap \| text \| key}` | One thing done to the page by the stream that holds it: `tap` is `[x, y]` as fractions of the picture, and answers with the kind of field now focused (`none`, `text`, `password`); `text` is typed as key presses; `key` is `enter`, `tab`, `backspace`, `page-up` or `page-down`. Typed text is written down nowhere. Typing is Oya Browser lanes only for now. |
+| `POST /api/browser/drive/release` `{lane}` | The browser goes back to the agent. |
 | `/api/stream?path=<path and query>` | Any event stream above, carried over a WebSocket. |
 
 **Do not call `/api/approve/poll`.** It is the desktop window's, and it takes the cards it
@@ -252,6 +256,9 @@ knows it (`terminal.attention`, which Codex reports), and Antigravity's own prom
 report itself yet, so on the phone such a lane reads as working. It keeps the pairing in the browser's storage
 for that origin: anyone holding the unlocked phone can use it, and removing the phone in
 Settings › Devices is what ends it.
+
+A lane whose agent has a browser has a Browser tab: the page as a picture, and Take control,
+which the page offers only over 4G or a tailnet, where what is typed is protected on the way.
 
 A lane also has a live view of its terminal with a key bar (`/api/term/watch`), and its
 changed files, diffs and recent commits (`/api/git/status`, `/api/git/diff`, `/api/git/log`).
