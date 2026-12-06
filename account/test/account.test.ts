@@ -15,11 +15,17 @@ const cookieOf = (response: Response, name: string) =>
   response.headers.getAll?.("set-cookie").map((c) => c.split(";")[0]).find((c) => c.startsWith(`${name}=`)) ??
   response.headers.get("set-cookie")?.split(/,(?=\s*__Host)/).map((c) => c.split(";")[0].trim()).find((c) => c.startsWith(`${name}=`));
 
+/** Start a sign-in: where Supabase is sent, and the cookie this browser keeps. */
+async function begin(path = "/auth/github?return=/account") {
+  const start = await go(path);
+  const to = new URL(start.headers.get("location")!);
+  return { to, challenge: to.searchParams.get("code_challenge")!, cookie: cookieOf(start, "__Host-oyf-state")! };
+}
+
 /** Sign in as GitHub user `id`, the way a browser would: there, and back with the code. */
 async function signIn(id: number, login: string): Promise<string> {
-  const start = await go("/auth/github?return=/account");
-  const state = new URL(start.headers.get("location")!).searchParams.get("state")!;
-  const back = await go(`/auth/github/callback?code=good-${id}-${login}&state=${state}`, { headers: { cookie: cookieOf(start, "__Host-oyf-state")! } });
+  const { challenge, cookie } = await begin();
+  const back = await go(`/auth/github/callback?code=good-${id}-${login}-${challenge}`, { headers: { cookie } });
   expect(back.status).toBe(303);
   return cookieOf(back, "__Host-oyf")!;
 }
@@ -57,17 +63,30 @@ describe("signing in", () => {
     expect(page).toContain("Signed in as @mo. No 4G plan.");
   });
 
-  it("refuses a return whose state is not this browser's", async () => {
-    const start = await go("/auth/github");
-    const back = await go(`/auth/github/callback?code=good-102-x&state=${"0".repeat(64)}`, { headers: { cookie: cookieOf(start, "__Host-oyf-state")! } });
-    expect(back.status).toBe(400);
+  it("asks Supabase for GitHub, returning exactly to the address on its allowlist", async () => {
+    const { to } = await begin();
+    expect(`${to.origin}${to.pathname}`).toBe("https://supabase.test/auth/v1/authorize");
+    expect(to.searchParams.get("provider")).toBe("github");
+    expect(to.searchParams.get("redirect_to")).toBe(`${ORIGIN}/auth/github/callback`);
+    expect(to.searchParams.get("code_challenge_method")).toBe("s256");
+  });
+
+  it("signs nobody in with a code that another browser's sign-in produced", async () => {
+    const theirs = await begin();
+    const mine = await begin();
+    const back = await go(`/auth/github/callback?code=good-102-x-${theirs.challenge}`, { headers: { cookie: mine.cookie } });
+    expect(back.status).toBe(502);
     expect(cookieOf(back, "__Host-oyf")).toBeUndefined();
   });
 
+  it("refuses a return with no sign-in begun in this browser", async () => {
+    const { challenge } = await begin();
+    expect((await go(`/auth/github/callback?code=good-104-z-${challenge}`)).status).toBe(400);
+  });
+
   it("sends a browser back only to this service's own pages", async () => {
-    const start = await go("/auth/github?return=https://evil.test/");
-    const state = new URL(start.headers.get("location")!).searchParams.get("state")!;
-    const back = await go(`/auth/github/callback?code=good-103-y&state=${state}`, { headers: { cookie: cookieOf(start, "__Host-oyf-state")! } });
+    const { challenge, cookie } = await begin("/auth/github?return=https://evil.test/");
+    const back = await go(`/auth/github/callback?code=good-103-y-${challenge}`, { headers: { cookie } });
     expect(back.headers.get("location")).toBe(`${ORIGIN}/account`);
   });
 });

@@ -6,17 +6,17 @@ import { defineConfig } from "vitest/config";
 
 const DAY_S = 86_400;
 
-/** GitHub: a code `good-<id>-<login>` signs in that user; anything else is refused. */
-function github(url: URL, body: string): Response {
-  if (url.pathname === "/login/oauth/access_token") {
-    const code = (JSON.parse(body) as { code: string }).code;
-    return Response.json(code.startsWith("good-") ? { access_token: `tok-${code.slice(5)}` } : { error: "bad_verification_code" });
-  }
-  return new Response("", { status: 404 });
-}
-function githubUser(request: Request): Response {
-  const [, id, login] = /^Bearer tok-(\d+)-(.+)$/.exec(request.headers.get("authorization") ?? "") ?? [];
-  return id ? Response.json({ id: Number(id), login }) : new Response("", { status: 401 });
+/**
+ * Supabase: a code `good-<id>-<login>-<challenge>` signs in that GitHub user, but only for the
+ * verifier whose S256 challenge it carries — as the real one only answers the browser that began.
+ */
+async function supabase(url: URL, body: string): Promise<Response> {
+  if (url.pathname !== "/auth/v1/token" || url.searchParams.get("grant_type") !== "pkce") return new Response("", { status: 404 });
+  const { auth_code: code, code_verifier: verifier } = JSON.parse(body) as { auth_code: string; code_verifier: string };
+  const [, id, login, challenge] = /^good-(\d+)-([A-Za-z0-9]+)-(.+)$/.exec(code) ?? [];
+  const digest = Buffer.from(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(verifier))).toString("base64url");
+  if (!id || digest !== challenge) return Response.json({ error: "invalid_grant" }, { status: 400 });
+  return Response.json({ access_token: "t", user: { id: "u", identities: [{ provider: "github", id, identity_data: { provider_id: id, user_name: login } }] } });
 }
 
 /** Stripe: a subscription `sub_<status>_<account>` is in that status, for that account. */
@@ -49,8 +49,7 @@ function stripe(url: URL): Response {
 
 async function outbound(request: Request): Promise<Response> {
   const url = new URL(request.url);
-  if (url.hostname === "github.com") return github(url, await request.text());
-  if (url.hostname === "api.github.com") return githubUser(request);
+  if (url.hostname === "supabase.test") return supabase(url, await request.text());
   if (url.hostname === "api.stripe.com") return stripe(url);
   return new Response("not in the test", { status: 599 });
 }
@@ -63,8 +62,6 @@ export default defineConfig(async () => ({
         miniflare: {
           bindings: {
             SESSION_SECRET: "test-session-secret",
-            GITHUB_CLIENT_ID: "test-client",
-            GITHUB_CLIENT_SECRET: "test-secret",
             STRIPE_SECRET_KEY: "sk_test",
             STRIPE_WEBHOOK_SECRET: "whsec_test",
             STRIPE_PRICE: "price_test",

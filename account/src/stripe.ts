@@ -38,7 +38,8 @@ async function call<T>(env: Env, path: string, params?: Record<string, unknown>)
   return body;
 }
 
-export const configured = (env: Env) => !!(env.STRIPE_SECRET_KEY && env.STRIPE_PRICE);
+/** Whether this environment sells the plan: keys in place, and switched on once a payment buys something. */
+export const configured = (env: Env) => !!(env.STRIPE_SECRET_KEY && env.STRIPE_PRICE) && env.SELLING === "true";
 
 /** The account's Stripe customer, made the first time it is needed. */
 async function customer(env: Env, account: Account): Promise<string> {

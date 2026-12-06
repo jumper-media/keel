@@ -19,7 +19,7 @@ const PAGE_HEADERS = {
   "x-frame-options": "DENY",
   "x-content-type-options": "nosniff",
   "referrer-policy": "same-origin",
-  "content-security-policy": "default-src 'self'; script-src 'none'; object-src 'none'; base-uri 'none'; style-src 'self'; img-src 'self' data:; form-action 'self' http://127.0.0.1:* https://github.com https://checkout.stripe.com https://billing.stripe.com; frame-ancestors 'none'",
+  "content-security-policy": "default-src 'self'; script-src 'none'; object-src 'none'; base-uri 'none'; style-src 'self'; img-src 'self' data:; form-action 'self' http://127.0.0.1:* https://checkout.stripe.com https://billing.stripe.com; frame-ancestors 'none'",
 };
 
 export const page = (html: string, status = OK, cookies: string[] = []) => withCookies(new Response(html, { status, headers: PAGE_HEADERS }), cookies);

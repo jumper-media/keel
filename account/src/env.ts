@@ -7,11 +7,14 @@ export interface Env {
   ORIGIN: string;
   /** Signs the session cookie. */
   SESSION_SECRET: string;
-  /** The GitHub OAuth app this environment signs in with (one per environment). */
-  GITHUB_CLIENT_ID: string;
-  GITHUB_CLIENT_SECRET: string;
+  /** Oya's Supabase project, which signs people in with GitHub for this site and oyabrowser.com alike. */
+  SUPABASE_URL: string;
+  /** The project's publishable key: public by design, it only lets a browser start a sign-in. */
+  SUPABASE_PUBLISHABLE_KEY: string;
   STRIPE_SECRET_KEY?: string;
   STRIPE_WEBHOOK_SECRET?: string;
+  /** `true` once a payment buys something: the relay must accept this service's tokens first. */
+  SELLING?: string;
   /** The $25 a month price. */
   STRIPE_PRICE?: string;
   /** The Customer Portal configuration to open, when one other than the account's default is set. */
