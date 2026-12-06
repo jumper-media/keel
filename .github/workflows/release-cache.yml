@@ -32,7 +32,37 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
+  # Every release bumps the version, which touches both lockfiles and two manifests and changes
+  # no dependency: that push used to rebuild all four caches, a full macOS build among them, on
+  # the same runners the release was waiting for. A push is built only when the dependencies it
+  # leaves differ from the ones it found; the schedule and a manual run always build.
+  changed:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      build: ${{ steps.deps.outputs.build }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+      - id: deps
+        env:
+          BEFORE: ${{ github.event.before }}
+        run: |
+          if [ "$GITHUB_EVENT_NAME" != push ] || ! git cat-file -e "$BEFORE^{commit}" 2>/dev/null; then
+            echo build=true >> "$GITHUB_OUTPUT"; exit 0
+          fi
+          if [ "$(sh packaging/dependencies.sh "$BEFORE")" = "$(sh packaging/dependencies.sh HEAD)" ] \
+             && git diff --quiet "$BEFORE" HEAD -- .github/workflows/release-cache.yml 'rust-toolchain*'; then
+            echo "only this project's own version changed: nothing to rebuild" >&2
+            echo build=false >> "$GITHUB_OUTPUT"
+          else
+            echo build=true >> "$GITHUB_OUTPUT"
+          fi
+
   macos:
+    needs: changed
+    if: needs.changed.outputs.build == 'true'
     runs-on: macos-15-intel
     timeout-minutes: 90
     steps:
@@ -59,6 +89,8 @@ jobs:
           pnpm tauri build --target universal-apple-darwin --no-bundle
 
   windows:
+    needs: changed
+    if: needs.changed.outputs.build == 'true'
     runs-on: windows-latest
     timeout-minutes: 90
     defaults:
@@ -86,6 +118,8 @@ jobs:
           pnpm tauri build --target x86_64-pc-windows-msvc --no-bundle
 
   linux-cli:
+    needs: changed
+    if: needs.changed.outputs.build == 'true'
     runs-on: ubuntu-22.04
     timeout-minutes: 45
     steps:
@@ -101,6 +135,8 @@ jobs:
 
   # The Linux desktop packages' cache (release.yml `linux`): the daemon and the shell, unbundled.
   linux-app:
+    needs: changed
+    if: needs.changed.outputs.build == 'true'
     runs-on: ubuntu-22.04
     timeout-minutes: 60
     steps:

@@ -3,9 +3,10 @@ name: release
 # The tag is the trigger: `make release` bumps the version, commits it and pushes the tag, and
 # everything after that happens here, the same way twice.
 #
-# Five jobs, because the two installers need two operating systems:
+# The jobs, because the installers need three operating systems:
 #   draft     — checks the tag is the version, opens a draft release on the public feed
-#   macos     — the universal app, signed and notarised, as a DMG, an updater archive and a
+#   macos-build — the daemon and the shell compiled per architecture, two runners at once
+#   macos     — joins them into the universal app, signed and notarised, as a DMG, an updater archive and a
 #               Sparkle appcast (the last for installed Swift builds; see "Swift testers" below)
 #   windows   — the NSIS installer and its updater signature
 #   linux-cli — the `keel` binary alone, which the review action (packaging/action/review) runs
@@ -64,21 +65,19 @@ jobs:
           || gh release create "$GITHUB_REF_NAME" -R "$FEED" --draft --title "Oya Factory ${GITHUB_REF_NAME#v}" \
                --notes "Signed and notarised. Installed copies are offered the update."
 
-  macos:
+  # The compile, once per architecture on two runners at the same time. It was one job that built
+  # the daemon twice and then the shell twice, one after the other, and that was most of the
+  # release's twenty minutes. Nothing here signs: `macos` joins the halves and does that.
+  macos-build:
     needs: draft
     if: needs.draft.outputs.current == 'true'
-    # The explicit Intel pool avoids ARM capacity failures; the bundle still targets both CPUs.
+    strategy:
+      matrix:
+        triple: [aarch64-apple-darwin, x86_64-apple-darwin]
+    # The explicit Intel pool avoids ARM capacity failures; Apple silicon is cross-compiled.
     runs-on: macos-15-intel
-    timeout-minutes: 90
+    timeout-minutes: 60
     env:
-      APPLE_SIGNING_IDENTITY: ${{ secrets.MACOS_SIGN_IDENTITY }}
-      # Tauri notarises the app with these when all three are set.
-      APPLE_ID: ${{ secrets.APPLE_ID }}
-      APPLE_PASSWORD: ${{ secrets.APPLE_APP_PASSWORD }}
-      APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
-      # Signs the updater archive; the public half is in tauri.conf.json.
-      TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
-      TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
       # The relay "4G" dials: compiled into the app and into the daemon it ships, which dials
       # this one and no other. Not a secret: it is the address a pairing link shows.
       KEEL_RELAY_URL: wss://oya-factory-relay.mk-c73.workers.dev
@@ -91,9 +90,9 @@ jobs:
       - uses: dtolnay/rust-toolchain@4360b52568e2003a75bf9bc1d59f33a8e3fc893c # stable
         with:
           toolchain: stable
-          targets: aarch64-apple-darwin,x86_64-apple-darwin
-      # Warmed on `main` by release-cache.yml under this key. A tag cannot read another tag's
-      # cache, so saving one here would only spend the upload.
+          targets: ${{ matrix.triple }}
+      # Warmed on `main` by release-cache.yml under this key, for both architectures. A tag
+      # cannot read another tag's cache, so saving one here would only spend the upload.
       - uses: Swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6 # v2
         with:
           shared-key: release-macos
@@ -101,6 +100,49 @@ jobs:
           workspaces: |
             .
             desktop/src-tauri
+
+      - name: Build the daemon
+        run: packaging/sidecar.sh release ${{ matrix.triple }}
+
+      - name: Build the app, without bundling or signing
+        working-directory: desktop
+        run: |
+          npm install -g pnpm@10
+          pnpm install --frozen-lockfile
+          pnpm runtime:stage ${{ matrix.triple }}
+          pnpm tauri build --target ${{ matrix.triple }} --no-bundle
+
+      # The halves travel as assets on the draft, like everything else between jobs, under names
+      # no download link or updater reads; `macos` removes them once it has joined them.
+      - name: Hand both binaries to the join
+        env:
+          GH_TOKEN: ${{ secrets.RELEASES_TOKEN }}
+        run: |
+          mkdir -p parts
+          cp desktop/src-tauri/binaries/keel-${{ matrix.triple }} parts/part-keel-${{ matrix.triple }}
+          cp desktop/src-tauri/target/${{ matrix.triple }}/release/keel-desktop parts/part-keel-desktop-${{ matrix.triple }}
+          gh release upload "$GITHUB_REF_NAME" parts/* -R "$FEED" --clobber
+
+  macos:
+    needs: [draft, macos-build]
+    if: needs.draft.outputs.current == 'true'
+    runs-on: macos-15-intel
+    timeout-minutes: 60
+    env:
+      APPLE_SIGNING_IDENTITY: ${{ secrets.MACOS_SIGN_IDENTITY }}
+      # Tauri notarises the app with these when all three are set.
+      APPLE_ID: ${{ secrets.APPLE_ID }}
+      APPLE_PASSWORD: ${{ secrets.APPLE_APP_PASSWORD }}
+      APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+      # Signs the updater archive; the public half is in tauri.conf.json.
+      TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+      TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      # `tauri bundle` reads the manifest through cargo; nothing is compiled here.
+      - uses: dtolnay/rust-toolchain@4360b52568e2003a75bf9bc1d59f33a8e3fc893c # stable
+        with:
+          toolchain: stable
 
       # A runner has none of your keychain. The certificate arrives as a base64 .p12 and is
       # imported into a keychain that exists for this job only, made the default so codesign and
@@ -123,17 +165,39 @@ jobs:
           security list-keychain -d user -s "$keychain" login.keychain-db
           security default-keychain -s "$keychain"
 
-      # The daemon ships inside the app (`externalBin`), built for both architectures and joined.
-      - name: Build the daemon
-        run: packaging/sidecar.sh release universal
+      # Each architecture's daemon and shell, joined into the universal files `tauri bundle`
+      # looks for: the daemon beside the other sidecars, the shell where a universal build
+      # would have left it. The per-architecture daemons stay too, as `externalBin` expects.
+      - name: Join the two architectures
+        env:
+          GH_TOKEN: ${{ secrets.RELEASES_TOKEN }}
+        run: |
+          gh release download "$GITHUB_REF_NAME" -R "$FEED" --pattern 'part-*' --dir parts
+          bin=desktop/src-tauri/binaries
+          out=desktop/src-tauri/target/universal-apple-darwin/release
+          mkdir -p "$bin" "$out"
+          for t in aarch64-apple-darwin x86_64-apple-darwin; do
+            cp "parts/part-keel-$t" "$bin/keel-$t"
+          done
+          lipo -create -output "$bin/keel-universal-apple-darwin" \
+            "$bin/keel-aarch64-apple-darwin" "$bin/keel-x86_64-apple-darwin"
+          lipo -create -output "$out/keel-desktop" \
+            parts/part-keel-desktop-aarch64-apple-darwin parts/part-keel-desktop-x86_64-apple-darwin
+          chmod 755 "$bin"/keel-* "$out/keel-desktop"
+          lipo -archs "$out/keel-desktop" | grep -q arm64
+          lipo -archs "$out/keel-desktop" | grep -q x86_64
 
-      - name: Build, sign and notarise the app
+      # What `tauri build` runs before it compiles (`beforeBuildCommand`), without the page:
+      # the page is already inside the shell, and the bundle takes these as files.
+      - name: Bundle, sign and notarise the app
         working-directory: desktop
         run: |
           npm install -g pnpm@10
           pnpm install --frozen-lockfile
+          pnpm runtime:build
+          pnpm phone:stage
           pnpm runtime:stage universal-apple-darwin
-          pnpm tauri build --target universal-apple-darwin --bundles app,dmg
+          pnpm tauri bundle --target universal-apple-darwin --bundles app,dmg
 
       - name: The signed agent runtime starts and handles commands
         run: node desktop/scripts/runtime-smoke.mjs "desktop/src-tauri/target/universal-apple-darwin/release/bundle/macos/Oya Factory.app"
@@ -187,6 +251,16 @@ jobs:
         run: |
           cp out/OyaFactory.dmg out/Keel.dmg
           gh release upload "$GITHUB_REF_NAME" out/* -R "$FEED" --clobber
+
+      # Last, so a run of this job again after a failure still finds them; a release is never
+      # published with them, because `publish` waits for this job to succeed.
+      - name: Remove the halves from the draft
+        env:
+          GH_TOKEN: ${{ secrets.RELEASES_TOKEN }}
+        run: |
+          for part in parts/*; do
+            gh release delete-asset "$GITHUB_REF_NAME" "$(basename "$part")" -R "$FEED" --yes
+          done
 
   windows:
     needs: draft
