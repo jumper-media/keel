@@ -14,12 +14,18 @@ import { useStore } from "./store";
 import { checkPermissions, Format, openAppSettings, requestPermissions, scan } from "@tauri-apps/plugin-barcode-scanner";
 
 /** Start the controller for `pairing`, telling the app where the computer is first. */
+/** The address of the sample computer in `demo.ts`: a pairing that carries it reaches no network. */
+const DEMO_ADDRESS = "demo";
+const isDemo = (pairing: Pairing | undefined) => pairing?.address === DEMO_ADDRESS;
+
 async function begin(pairing: Pairing): Promise<Controller> {
-  if (pairing.direct && pairing.address) await pairWith(pairing.address);
+  // Loaded only when asked for: the sample lanes are not part of what every launch pays for.
+  const demo = isDemo(pairing) ? (await import("./demo")).demoFetch : undefined;
+  if (!demo && pairing.direct && pairing.address) await pairWith(pairing.address);
   const relay = pairing.relay ?? RELAYS[0];
   return start(pairing, {
     dial: (r) => new WebSocket(`wss://${relay}/d/${r}`) as unknown as Socket,
-    ask: nativeFetch,
+    ask: demo ?? nativeFetch,
     keep: (kept) => save(localStorage, kept),
     deviceName: deviceName(),
     trusted: () => underTest,
@@ -106,6 +112,8 @@ function Unpaired({ use, said: first = "start" }: { use(pairing: Pairing): void;
         ) : (
           <button class="link" onClick={() => setPasting(true)}>Paste a Link Instead</button>
         )}
+        {/* The app before a computer is paired: sample lanes, so there is something to look at. */}
+        {!pasting && <button class="link" onClick={() => void import("./demo").then(({ DEMO }) => use(DEMO))}>See a Demo</button>}
       </div>
     </main>
   );
@@ -175,6 +183,22 @@ function Notifications({ app }: { app: Controller }) {
   return null;
 }
 
+/** On the demo's home screen: that these lanes are samples, and the way to the real thing. */
+function LeaveDemo() {
+  const leave = () => {
+    save(localStorage, undefined);
+    location.hash = "";
+    location.reload();
+  };
+  return (
+    <div class="notice">
+      <span class="tile"><Icon name="laptop" size={18} /></span>
+      <p class="notice-text"><b>This is a demo</b><span>Sample lanes. Nothing here runs.</span></p>
+      <button class="on" onClick={leave}>Pair a Computer</button>
+    </div>
+  );
+}
+
 /** A tapped notification opens its lane. */
 function openFromNotifications() {
   void addPluginListener<{ project: string; lane: string }>("oya", "opened", ({ project, lane }) => {
@@ -191,7 +215,9 @@ function AppRoot() {
   const [instead, setInstead] = useState<Pairing>();
   const [starting, setStarting] = useState(false);
   const [failed, setFailed] = useState(false);
+  const [demoing, setDemoing] = useState(false);
   const go = (pairing: Pairing) => {
+    setDemoing(isDemo(pairing));
     setStarting(true);
     setFailed(false);
     // A computer that cannot be reached goes back to the first screen and says so.
@@ -207,6 +233,8 @@ function AppRoot() {
     probed = true;
     void invoke("debug_log", { text: `secure=${isSecureContext} subtle=${!!globalThis.crypto?.subtle} origin=${location.origin}` }).catch(() => undefined);
     void invoke<string | null>("debug_link").then((link) => {
+      // `--pair demo` opens the sample computer, for a simulator nobody can tap.
+      if (link === DEMO_ADDRESS) return void import("./demo").then(({ DEMO }) => use(DEMO));
       const pairing = link ? parseLink(link) : undefined;
       if (pairing) use(pairing);
     }).catch(() => undefined);
@@ -226,7 +254,7 @@ function AppRoot() {
       });
     }).catch(() => undefined);
   }
-  if (app) return <App app={app} homeNotice={<Notifications app={app} />} />;
+  if (app) return <App app={app} homeNotice={isDemo(kept) || demoing ? <LeaveDemo /> : <Notifications app={app} />} />;
   return starting ? <Connecting /> : <Unpaired use={use} said={failed ? "failed" : "start"} />;
 }
 

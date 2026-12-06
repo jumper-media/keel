@@ -51,6 +51,9 @@ export function words(notice: Pick<Notice, "kind" | "name" | "title">): { title:
   return { title: notice.name ?? "Oya Factory", body };
 }
 const MS = 1000;
+const OK = 200;
+/** The most of a refusal's reason kept in the log. */
+const REASON = 120;
 /** Apple's and Google's tokens are good for an hour; asked again a few minutes before. */
 const TOKEN_FOR_MS = 50 * 60 * MS;
 
@@ -118,9 +121,14 @@ async function apple(env: PushEnv, notice: Notice, to: Recipient, send: typeof f
     },
     body: JSON.stringify(body),
   });
+  const why = answer.status === OK ? "" : await answer.text();
+  // Apple's own answer, in the log: a refused push used to vanish here, and "no notifications"
+  // could be a wrong key, a wrong topic or a wrong environment with nothing to tell them apart.
+  // The status and Apple's reason only, never a token.
+  console.log(`push apple ${to.sandbox ? "sandbox" : "production"} ${notice.kind} ${answer.status} ${why.slice(0, REASON)}`);
   // 410: the app is gone from that phone. 400 BadDeviceToken: never a token for this app.
   if (answer.status === 410) return false;
-  if (answer.status === 400) return !(await answer.text()).includes("BadDeviceToken");
+  if (answer.status === 400) return !why.includes("BadDeviceToken");
   return true;
 }
 
@@ -161,12 +169,13 @@ export async function deliver(env: PushEnv, notice: Notice, send: typeof fetch =
   const dead: string[] = [];
   await Promise.all(
     notice.to.map(async (to) => {
-      if (!configured(env, to.platform)) return;
+      if (!configured(env, to.platform)) return void console.log(`push ${to.platform} not sent: this relay has no keys for it`);
       try {
         const alive = to.platform === "ios" ? await apple(env, notice, to, send) : await google(env, notice, to, send);
         if (!alive) dead.push(to.token);
-      } catch {
+      } catch (why) {
         // A push that could not be sent is dropped: it is a nudge, and the app reads the truth.
+        console.log(`push ${to.platform} failed: ${String(why).slice(0, REASON)}`);
       }
     }),
   );

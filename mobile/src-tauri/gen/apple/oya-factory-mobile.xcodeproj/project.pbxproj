@@ -16,6 +16,7 @@
 		B335125B6A0DD8B7015AB4D7 /* MetalKit.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = E9AF8803BDA0BC57C67375FD /* MetalKit.framework */; };
 		BAAC00CFE60D33BEF2DDA654 /* main.mm in Sources */ = {isa = PBXBuildFile; fileRef = AC4584BE6F0EBCCDB3F56BAF /* main.mm */; };
 		BBD81E55B68FF5ACB1A58260 /* Metal.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = 2092A65AE7F973E4DC465839 /* Metal.framework */; };
+		DCB2563C8637610889ED8F44 /* PrivacyInfo.xcprivacy in Resources */ = {isa = PBXBuildFile; fileRef = 8FE00E061D9EAFA5325AC447 /* PrivacyInfo.xcprivacy */; };
 		E7A8784ED4B9468EA046217C /* UIKit.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = CE5C49D192571AD1419DD5E8 /* UIKit.framework */; };
 		EA520FAF2EE90853EE5DC93D /* Assets.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = CB2967534A968BC2BF528DF6 /* Assets.xcassets */; };
 		EC71486BFB1D2D21D7943EE6 /* LaunchScreen.storyboard in Resources */ = {isa = PBXBuildFile; fileRef = BB31C93AD330E2FC779B52BA /* LaunchScreen.storyboard */; };
@@ -26,7 +27,9 @@
 		2092A65AE7F973E4DC465839 /* Metal.framework */ = {isa = PBXFileReference; lastKnownFileType = wrapper.framework; name = Metal.framework; path = System/Library/Frameworks/Metal.framework; sourceTree = SDKROOT; };
 		68EF3B9FA0F5FF0FAC9C0D4F /* Security.framework */ = {isa = PBXFileReference; lastKnownFileType = wrapper.framework; name = Security.framework; path = System/Library/Frameworks/Security.framework; sourceTree = SDKROOT; };
 		8C6D5C1F86077BB9F1A5034A /* Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist; path = Info.plist; sourceTree = "<group>"; };
+		8FE00E061D9EAFA5325AC447 /* PrivacyInfo.xcprivacy */ = {isa = PBXFileReference; path = PrivacyInfo.xcprivacy; sourceTree = "<group>"; };
 		971C12614FF14582EF94951A /* WebKit.framework */ = {isa = PBXFileReference; lastKnownFileType = wrapper.framework; name = WebKit.framework; path = System/Library/Frameworks/WebKit.framework; sourceTree = SDKROOT; };
+		9CBDF0FEA3A0BE53D43BCF54 /* direct.rs */ = {isa = PBXFileReference; path = direct.rs; sourceTree = "<group>"; };
 		A42280F6BE365A79B607BE85 /* oya-factory-mobile_iOS.entitlements */ = {isa = PBXFileReference; lastKnownFileType = text.plist.entitlements; path = "oya-factory-mobile_iOS.entitlements"; sourceTree = "<group>"; };
 		A456A02D8CE104321E623CF8 /* CoreGraphics.framework */ = {isa = PBXFileReference; lastKnownFileType = wrapper.framework; name = CoreGraphics.framework; path = System/Library/Frameworks/CoreGraphics.framework; sourceTree = SDKROOT; };
 		AC4584BE6F0EBCCDB3F56BAF /* main.mm */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.cpp.objcpp; path = main.mm; sourceTree = "<group>"; };
@@ -72,6 +75,7 @@
 		24379BDA71F09A65878AA539 /* src */ = {
 			isa = PBXGroup;
 			children = (
+				9CBDF0FEA3A0BE53D43BCF54 /* direct.rs */,
 				CC6D2413286595F5E7599A9C /* lib.rs */,
 				E550DDC3DB2B1201FDCA5AEB /* main.rs */,
 			);
@@ -99,6 +103,7 @@
 			children = (
 				8C6D5C1F86077BB9F1A5034A /* Info.plist */,
 				A42280F6BE365A79B607BE85 /* oya-factory-mobile_iOS.entitlements */,
+				8FE00E061D9EAFA5325AC447 /* PrivacyInfo.xcprivacy */,
 			);
 			path = "oya-factory-mobile_iOS";
 			sourceTree = "<group>";
@@ -148,6 +153,20 @@
 				1FC1A842B08669F84D05B23D /* oya-factory-mobile_iOS.app */,
 			);
 			name = Products;
+			sourceTree = "<group>";
+		};
+		"TEMP_5D33F7E9-832C-4175-B97F-197CAD1F364A" /* arm64 */ = {
+			isa = PBXGroup;
+			children = (
+			);
+			path = arm64;
+			sourceTree = "<group>";
+		};
+		"TEMP_E5A4277A-7D5E-4D97-81DC-9E2DCF86A3D3" /* x86_64 */ = {
+			isa = PBXGroup;
+			children = (
+			);
+			path = x86_64;
 			sourceTree = "<group>";
 		};
 /* End PBXGroup section */
@@ -210,6 +229,7 @@
 			files = (
 				EA520FAF2EE90853EE5DC93D /* Assets.xcassets in Resources */,
 				EC71486BFB1D2D21D7943EE6 /* LaunchScreen.storyboard in Resources */,
+				DCB2563C8637610889ED8F44 /* PrivacyInfo.xcprivacy in Resources */,
 				67A6A65AEB38FE432A753A53 /* assets in Resources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
