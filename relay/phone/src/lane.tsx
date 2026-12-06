@@ -2,7 +2,8 @@
 // types into the computer's terminal; a lane running outside Oya Factory says to type there.
 import { useEffect, useLayoutEffect, useRef, useState } from "preact/hooks";
 import { Card } from "./cards";
-import { laneState, readOnly, typed, waiting, type Controller, type LaneInfo, type Open, type State } from "./controller";
+import { shrink } from "./attach";
+import { laneState, readOnly, typed, waiting, type Attached, type Controller, type LaneInfo, type Open, type State } from "./controller";
 import { STATE_WORD } from "./home";
 import { Icon, Spinner } from "./icons";
 import { TurnView } from "./turn";
@@ -36,43 +37,90 @@ function placeholder(state: ReturnType<typeof laneState>, online: boolean): stri
   return state === "needs" ? "Answer the card above" : "Message";
 }
 
-/** The round button: Send when there are words, Stop when a turn runs and there are none. */
-function Go({ text, running, open, online, send, stop }: { text: string; running: boolean; open: Open; online: boolean; send(): void; stop?(): void }) {
+/** The round button: Send when there is something to send, Stop when a turn runs and there is not. */
+function Go({ ready, running, open, online, send, stop }: { ready: boolean; running: boolean; open: Open; online: boolean; send(): void; stop(): void }) {
   if (open.sending) return <button class="go send" disabled aria-label="Sending"><Spinner size={18} /></button>;
-  if (running && !text.trim() && stop) return <button class="go stop" aria-label="Stop" disabled={!online} onClick={stop}><Icon name="stop" size={18} /></button>;
-  return <button class="go send" aria-label="Send" disabled={!online || !text.trim()} onClick={send}><Icon name="up" size={18} /></button>;
+  if (running && !ready) return <button class="go stop" aria-label="Stop" disabled={!online} onClick={stop}><Icon name="stop" size={18} /></button>;
+  return <button class="go send" aria-label="Send" disabled={!online || !ready} onClick={send}><Icon name="up" size={18} /></button>;
 }
 
-/** The field and its button. In a terminal lane the words are typed into the computer's
- *  terminal, and there is no Stop: interrupting a terminal agent is done at the terminal. */
-function Composer({ open, app, online, terminal }: { open: Open; app: Controller; online: boolean; terminal: boolean }) {
+/** A picture waiting to go with the next message: what the computer holds, and a preview of it. */
+type Picture = Attached & { preview: string };
+
+/** The pictures chosen for the next message, each removable before it is sent. */
+function Pictures({ pictures, adding, remove }: { pictures: Picture[]; adding: boolean; remove(path: string): void }) {
+  if (!pictures.length && !adding) return null;
+  return (
+    <ul class="pictures" aria-label="Attached pictures">
+      {pictures.map((picture) => (
+        <li key={picture.path}>
+          <img src={picture.preview} alt="" />
+          <button aria-label="Remove picture" onClick={() => remove(picture.path)}><Icon name="close" size={12} /></button>
+        </li>
+      ))}
+      {adding && <li class="adding" role="status" aria-label="Attaching picture"><Spinner size={18} /></li>}
+    </ul>
+  );
+}
+
+/** The field, its pictures and its button. In a terminal lane the words are typed into the
+ *  computer's terminal, and Stop is the key a person would press there. */
+function Composer({ open, app, online }: { open: Open; app: Controller; online: boolean }) {
   const [text, setText] = useState(() => readDraft(open.lane));
+  const [pictures, setPictures] = useState<Picture[]>([]);
+  const [adding, setAdding] = useState(false);
+  const [refused, setRefused] = useState("");
   const box = useRef<HTMLTextAreaElement>(null);
+  const picker = useRef<HTMLInputElement>(null);
   const write = (next: string) => {
     setText(next);
     writeDraft(open.lane, next);
   };
   const send = async () => {
-    // Kept until the computer has it: a failed send leaves the words where they were.
-    if (await app.send(text)) write("");
+    // Kept until the computer has it: a failed send leaves the words and pictures where they were.
+    if (!(await app.send(text, pictures.map(({ path, name, mime }) => ({ path, name, mime }))))) return box.current?.focus();
+    pictures.forEach((picture) => URL.revokeObjectURL(picture.preview));
+    setPictures([]);
+    write("");
     box.current?.focus();
   };
+  const add = async (file: File | undefined) => {
+    if (!file) return;
+    setAdding(true);
+    setRefused("");
+    try {
+      const bytes = await shrink(file);
+      const kept = await app.attach(bytes, "photo.jpg");
+      if (kept) setPictures((now) => [...now, { ...kept, preview: URL.createObjectURL(new Blob([bytes as BlobPart], { type: kept.mime })) }]);
+    } catch {
+      setRefused("That file could not be read as a picture.");
+    } finally {
+      setAdding(false);
+    }
+  };
+  const ready = !adding && (!!text.trim() || pictures.length > 0);
   return (
     <footer class="composer">
       {open.failed && <p class="failure" role="alert">{open.failed}</p>}
+      {refused && <p class="failure" role="alert">{refused}</p>}
       {open.view.error && !open.view.running && <p class="failure" role="alert">{open.view.error}</p>}
       <p class="sr" role="status">{open.sending ? "Sending…" : ""}</p>
-      <div class="compose">
-        <textarea
-          ref={box}
-          aria-label="Message"
-          placeholder={placeholder(laneState(undefined, undefined, open), online)}
-          rows={1}
-          value={text}
-          disabled={!online || open.sending}
-          onInput={(e) => write((e.target as HTMLTextAreaElement).value)}
-        />
-        <Go text={text} running={open.view.running} open={open} online={online} send={() => void send()} stop={terminal ? undefined : () => void app.stop()} />
+      <Pictures pictures={pictures} adding={adding} remove={(path) => setPictures((now) => now.filter((p) => p.path !== path))} />
+      <div class="compose-row">
+        <button class="attach" aria-label="Attach a picture" disabled={!online || adding || open.sending} onClick={() => picker.current?.click()}><Icon name="photo" size={22} /></button>
+        <input ref={picker} class="sr" type="file" accept="image/*" tabIndex={-1} aria-hidden="true" onChange={(e) => { const input = e.target as HTMLInputElement; void add(input.files?.[0]); input.value = ""; }} />
+        <div class="compose">
+          <textarea
+            ref={box}
+            aria-label="Message"
+            placeholder={placeholder(laneState(undefined, undefined, open), online)}
+            rows={1}
+            value={text}
+            disabled={!online || open.sending}
+            onInput={(e) => write((e.target as HTMLTextAreaElement).value)}
+          />
+          <Go ready={ready} running={open.view.running} open={open} online={online} send={() => void send()} stop={() => void app.stop()} />
+        </div>
       </div>
     </footer>
   );
@@ -114,9 +162,18 @@ function useFollow(deps: unknown[]) {
   const atBottom = useRef(true);
   const [behind, setBehind] = useState(false);
   const pin = () => scroller.current && (scroller.current.scrollTop = scroller.current.scrollHeight);
+  // How far from the end the person was when they asked for earlier turns: kept, so what they
+  // were reading stays under their thumb while older turns arrive above it.
+  const held = useRef<number | undefined>(undefined);
+  const hold = () => scroller.current && (held.current = scroller.current.scrollHeight - scroller.current.scrollTop);
   // Before paint, so a lane opens at its end rather than being seen scrolling there.
   useLayoutEffect(() => {
-    if (atBottom.current) pin();
+    const el = scroller.current;
+    if (el && held.current !== undefined) {
+      el.scrollTop = el.scrollHeight - held.current;
+      // Let go once the older turns have arrived (the list grew past where it was held).
+      if (el.scrollHeight - held.current > 1) held.current = undefined;
+    } else if (atBottom.current) pin();
     else setBehind(true);
   }, deps);
   useEffect(() => {
@@ -136,7 +193,7 @@ function useFollow(deps: unknown[]) {
     setBehind(false);
     pin();
   };
-  return { scroller, scrolled, behind, toBottom };
+  return { scroller, scrolled, behind, toBottom, hold };
 }
 
 export function LaneScreen({ state, app }: { state: State; app: Controller }) {
@@ -146,7 +203,7 @@ export function LaneScreen({ state, app }: { state: State; app: Controller }) {
   const turns = open.view.conv.turns;
   const shown = earlier ? turns : turns.slice(-RECENT_TURNS);
   const cards = waiting(open);
-  const { scroller, scrolled, behind, toBottom } = useFollow([open.view, cards.length]);
+  const { scroller, scrolled, behind, toBottom, hold } = useFollow([open.view, cards.length, earlier]);
   const now = laneState(undefined, undefined, open);
   const terminal = !!info && typed(info);
   const watched = !!info && readOnly(info) && !terminal;
@@ -162,14 +219,16 @@ export function LaneScreen({ state, app }: { state: State; app: Controller }) {
       <div class="turns" ref={scroller} onScroll={scrolled}>
         {!open.view.loaded && <p class="connecting pad" role="status"><Spinner />Reading this lane…</p>}
         {open.view.loaded && turns.length === 0 && <p class="dim pad">{watched ? "Nothing here yet. Start it on the computer." : "Nothing here yet. Send a message to start."}</p>}
-        {open.view.loaded && !earlier && turns.length > RECENT_TURNS && <button class="link" onClick={() => setEarlier(true)}>Show earlier</button>}
+        {open.view.loaded && !earlier && turns.length > RECENT_TURNS && <button class="link" onClick={() => (hold(), setEarlier(true))}>Show earlier</button>}
+        {/* Everything read is drawn and the lane began before it: read further back. */}
+        {open.view.loaded && open.view.cut && (earlier || turns.length <= RECENT_TURNS) && <button class="link" onClick={() => (hold(), setEarlier(true), app.earlier())}>Show earlier</button>}
         {/* Drawn once caught up: a replay arrives in batches, and drawing each one is a scroll. */}
         {open.view.loaded && shown.map((turn) => <TurnView key={turn.id} turn={turn} />)}
       </div>
       <div class="lane-foot">
         {behind && <button class="jump" onClick={toBottom}>New activity</button>}
         <Dock open={open} app={app} />
-        {watched ? <Watching open={open} lane={info} /> : <Composer key={open.lane} open={open} app={app} online={state.status.kind === "online"} terminal={terminal} />}
+        {watched ? <Watching open={open} lane={info} /> : <Composer key={open.lane} open={open} app={app} online={state.status.kind === "online"} />}
       </div>
     </main>
   );

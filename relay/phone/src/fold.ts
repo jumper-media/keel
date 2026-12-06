@@ -35,6 +35,8 @@ export interface LaneView {
   error?: string;
   /** A followed lane has said whether its CLI is busy, which beats guessing from the last turn. */
   observed?: boolean;
+  /** The lane's start was left out of what was read: there is more to ask for. */
+  cut?: boolean;
 }
 
 export const EMPTY: LaneView = { conv: { turns: [] }, cursor: 0, running: false, loaded: false, asked: [] };
@@ -99,6 +101,8 @@ const FOLLOWED: { [event: string]: Apply | undefined } = {
   ended: (view) => ({ running: false, conv: interrupt(view.conv) }),
   // No transcript yet (nothing typed in it): a wait, retried by the stream, never an error.
   fatal: () => ({ loaded: true }),
+  // The read began partway into the conversation.
+  truncated: () => ({ cut: true }),
 };
 
 /** Fold one event from a terminal or outside lane's followed transcript into the lane. */

@@ -207,13 +207,49 @@ function AppRoot() {
 }
 
 /** A development build's `--say`: types into the lane's own field and presses its own Send,
- *  once the lane has drawn them, so the path under test is the one a thumb takes. */
+ *  once the lane has drawn them, so the path under test is the one a thumb takes. Words that
+ *  begin `!pic ` first put a drawn picture through the lane's own file input, and `!tap` presses
+ *  what a selector names. */
 function say(words: string, tries = 40) {
   const field = document.querySelector<HTMLTextAreaElement>(".compose textarea");
   if (!field || field.disabled) return void (tries && setTimeout(() => say(words, tries - 1), 250));
-  field.value = words;
+  // `!tap <selector>` presses every element matching it instead: a row, Stop, a card's button.
+  if (words.startsWith("!tap ")) {
+    const found = document.querySelectorAll<HTMLElement>(words.slice(5));
+    if (!found.length) return void (tries && setTimeout(() => say(words, tries - 1), 250));
+    return found.forEach((el) => el.click());
+  }
+  const pictured = words.startsWith("!pic ");
+  if (pictured) void picture();
+  field.value = pictured ? words.slice(5) : words;
   field.dispatchEvent(new Event("input", { bubbles: true }));
-  setTimeout(() => document.querySelector<HTMLButtonElement>(".compose .go.send")?.click(), 300);
+  const press = (left = 60) => {
+    const go = document.querySelector<HTMLButtonElement>(".compose .go.send");
+    // With a picture, Send waits for its thumbnail: the upload has finished.
+    if (go && !go.disabled && (!pictured || document.querySelector(".pictures img"))) return go.click();
+    if (left) setTimeout(() => press(left - 1), 250);
+  };
+  setTimeout(press, 300);
+}
+
+/** A picture with words an agent can read back, given to the file input as a chosen photo is. */
+async function picture() {
+  const canvas = document.createElement("canvas");
+  canvas.width = 2400;
+  canvas.height = 1600;
+  const pen = canvas.getContext("2d")!;
+  pen.fillStyle = "#1c1c1e";
+  pen.fillRect(0, 0, canvas.width, canvas.height);
+  pen.fillStyle = "#cdee1f";
+  pen.font = "bold 220px sans-serif";
+  pen.fillText("PURPLE OTTER 47", 160, 860);
+  const blob = await new Promise<Blob | null>((done) => canvas.toBlob(done, "image/png"));
+  const input = document.querySelector<HTMLInputElement>(".compose-row input[type=file]");
+  if (!blob || !input) return;
+  const chosen = new DataTransfer();
+  chosen.items.add(new File([blob], "drawn.png", { type: "image/png" }));
+  input.files = chosen.files;
+  input.dispatchEvent(new Event("change", { bubbles: true }));
 }
 
 openFromNotifications();

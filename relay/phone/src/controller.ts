@@ -60,6 +60,15 @@ export type Pair =
   | { kind: "revoked" }
   | { kind: "paired" };
 
+/** One frame: incoming events are drawn at most this often. */
+const FRAME_MS = 16;
+
+/** How much of a followed lane's end the phone asks for: the turns it draws, not the session. */
+const RECENT_BYTES = 600_000;
+/** Each "Show earlier" reads this many times further back, up to what the computer sends at all. */
+const FURTHER = 4;
+const MOST_BYTES = 8 * 1024 * 1024;
+
 export interface Open {
   project: string;
   lane: string;
@@ -140,6 +149,13 @@ interface Seams {
   pause?(ms: number): Promise<void>;
 }
 
+/** A file the computer is holding for a message, as `/api/attach` names it. */
+export interface Attached {
+  path: string;
+  name: string;
+  mime: string;
+}
+
 export interface Controller {
   store: Store<State>;
   retry(): void;
@@ -150,8 +166,13 @@ export interface Controller {
   refresh(): Promise<void>;
   open(project: string, lane: string): void;
   leave(): void;
-  send(text: string): Promise<boolean>;
+  /** Send the words, with any pictures already uploaded through `attach`. */
+  send(text: string, attachments?: Attached[]): Promise<boolean>;
+  /** Keep a picture on the computer for the open lane's next message. Nothing when it fails, and `failed` says why. */
+  attach(bytes: Uint8Array, name: string): Promise<Attached | undefined>;
   stop(): Promise<void>;
+  /** Read further back in the open lane, when its start was left out. */
+  earlier(): void;
   answer(card: Pending, choice: unknown): Promise<void>;
   /** Stop every timer and stream: the page is going away (tests). */
   close(): void;
@@ -176,7 +197,7 @@ export function start(pairing: Pairing | "bad" | undefined, seams: Seams): Contr
   if (!pairing || pairing === "bad") {
     store.set({ pair: { kind: pairing ? "bad" : "none" } });
     const nothing = async () => undefined;
-    return { store, retry() {}, forget() {}, notifyAt: async () => false, refresh: nothing, open() {}, leave() {}, send: async () => false, stop: nothing, answer: nothing, close() {} };
+    return { store, retry() {}, forget() {}, notifyAt: async () => false, refresh: nothing, open() {}, leave() {}, send: async () => false, attach: async () => undefined, stop: nothing, earlier() {}, answer: nothing, close() {} };
   }
   let kept: Pairing = pairing;
   let over = false;
@@ -280,16 +301,20 @@ export function start(pairing: Pairing | "bad" | undefined, seams: Seams): Contr
 
   const lane = (patch: Partial<Open> | ((open: Open) => Partial<Open>)) =>
     store.set((state) => (state.open ? { open: { ...state.open, ...(typeof patch === "function" ? patch(state.open) : patch) } } : {}));
+  /** Reads the open lane further back; set by the lane that is open. */
+  let further: (() => void) | undefined;
   const info = () => {
     const open = store.get().open;
     return open && store.get().projects?.find((p) => p.id === open.project)?.lanes.find((l) => l.id === open.lane);
   };
 
   /** Keep `path` open for as long as lane `id` is on screen, resuming whenever it is cut. */
-  async function follow(id: number, path: () => string, each: (event: { event: string; data: string }) => void) {
+  async function follow(id: number, path: () => string, each: (event: { event: string; data: string }) => void, began?: (again: () => void) => void) {
     while (id === watching && !over) {
       const stream = calls.stream(path());
       stops.push(stream.stop);
+      let asked = false;
+      began?.(() => ((asked = true), stream.stop()));
       try {
         for await (const event of stream.events) if (id === watching) each(event);
       } catch (why) {
@@ -298,6 +323,8 @@ export function start(pairing: Pairing | "bad" | undefined, seams: Seams): Contr
       } finally {
         stops = stops.filter((stop) => stop !== stream.stop);
       }
+      // Asked to read again (further back): at once, not after the wait a dropped stream gets.
+      if (asked) continue;
       await pause(STREAM_RETRY_MS);
     }
   }
@@ -329,23 +356,50 @@ export function start(pairing: Pairing | "bad" | undefined, seams: Seams): Contr
     // with a fresh decoder would split the turn in flight); the first turn of a stream replaces
     // what was drawn. `reader=1`: the window that has the lane runs its lifecycle, not this.
     let fresh = false;
+    let bytes = RECENT_BYTES;
+    let reading: (() => void) | undefined;
+    further = () => {
+      bytes = Math.min(bytes * FURTHER, MOST_BYTES);
+      // Ending the stream is what starts the next read: `follow` opens it again at the new size.
+      reading?.();
+    };
     const tail = () => {
       fresh = true;
       const l = info();
-      const query = new URLSearchParams({ id: l?.session ?? "", agent: l?.agent ?? "", ops: "1", from: "0", reader: "1" });
+      const query = new URLSearchParams({ id: l?.session ?? "", agent: l?.agent ?? "", ops: "1", from: "0", reader: "1", window: String(bytes) });
       if (l?.wt) query.set("wt", l.wt);
       return `/p/${project}/api/session/tail?${query}`;
     };
+    // Events are folded as they arrive and drawn once a frame: a replay is hundreds of them in
+    // one burst, and a screen redrawn for each is the lane opening slowly.
+    let staged: LaneView | undefined;
+    let due: ReturnType<typeof setTimeout> | undefined;
+    const draw = () => {
+      due = undefined;
+      const view = staged;
+      staged = undefined;
+      if (view && id === watching) lane({ view });
+    };
+    const stage = (change: (view: LaneView) => LaneView) => {
+      staged = change(staged ?? store.get().open?.view ?? EMPTY);
+      due ??= setTimeout(draw, FRAME_MS);
+    };
+    stops.push(() => clearTimeout(due));
+    let begun = false;
     const tailed = (event: { event: string; data: string }) =>
-      lane((o) => {
+      stage((view) => {
+        // A new read says again whether its start was cut.
+        const first = fresh && !begun;
+        if (first) begun = true;
         const clean = fresh && event.event === "turn";
-        if (clean) fresh = false;
-        return { view: followed(clean ? { ...o.view, conv: EMPTY.conv } : o.view, event) };
+        if (clean) fresh = begun = false;
+        const from = first ? { ...view, cut: false } : view;
+        return followed(clean ? { ...from, conv: EMPTY.conv } : from, event);
       });
     void (store.get().projects ? Promise.resolve() : refresh()).then(() => {
       const l = info();
-      if (l && readOnly(l)) void follow(id, tail, tailed);
-      else void follow(id, journal, (event) => lane((o) => ({ view: fold(o.view, event) })));
+      if (l && readOnly(l)) void follow(id, tail, tailed, (again) => (reading = again));
+      else void follow(id, journal, (event) => stage((view) => fold(view, event)));
       // The project's own events say when a card was asked, answered or withdrawn.
       void follow(id, () => `/p/${project}/api/events`, (event) => {
         if (event.event === "pending" || event.event === "connected") void cards(id, project, laneId);
@@ -358,14 +412,30 @@ export function start(pairing: Pairing | "bad" | undefined, seams: Seams): Contr
   }
 
   function leave() {
+    further = undefined;
     watching++;
     stops.splice(0).forEach((stop) => stop());
     store.set({ open: undefined });
   }
 
-  async function send(text: string): Promise<boolean> {
+  async function attach(bytes: Uint8Array, name: string): Promise<Attached | undefined> {
     const open = store.get().open;
-    if (!open || !text.trim() || open.sending) return false;
+    const l = info();
+    if (!open || !l) return undefined;
+    const query = new URLSearchParams({ name });
+    if (l.wt) query.set("wt", l.wt);
+    try {
+      const kept = await calls.upload<{ path: string }>(`/p/${open.project}/api/attach?${query}`, bytes);
+      return { path: kept.path, name, mime: "image/jpeg" };
+    } catch (why) {
+      lane({ failed: `Picture not attached. ${said(why, "The connection dropped.")}` });
+      return undefined;
+    }
+  }
+
+  async function send(text: string, attachments: Attached[] = []): Promise<boolean> {
+    const open = store.get().open;
+    if (!open || (!text.trim() && !attachments.length) || open.sending) return false;
     // Whatever comes back belongs to the lane it was sent from, which may no longer be on screen.
     const from = watching;
     const here = (patch: Partial<Open>) => void (from === watching && lane(patch));
@@ -378,11 +448,12 @@ export function start(pairing: Pairing | "bad" | undefined, seams: Seams): Contr
     here({ sending: true, failed: undefined });
     const base = `/p/${open.project}/api/chat`;
     try {
-      if (typed(l)) await calls.post(`/p/${open.project}/api/term/send`, { lane: open.lane, text });
-      else if (open.view.running) await steer(`${base}/control`, open.lane, text);
+      if (typed(l)) await calls.post(`/p/${open.project}/api/term/send`, { lane: open.lane, text, attachments });
+      // Words joining a running turn carry no files of their own, so a picture is named in them.
+      else if (open.view.running) await steer(`${base}/control`, open.lane, attachments.length ? `${text}\n\nAttached files in this checkout (read them):\n${attachments.map((a) => a.path).join("\n")}`.trim() : text);
       else {
         const session = open.view.session ?? (l.known ? l.session : undefined);
-        const body = { id: (seams.uuid ?? uuid)(), lane: open.lane, prompt: text, mode: "acceptEdits", provider: l.agent, session, wt: l.wt, model: l.model, effort: l.effort, auto_commit: true };
+        const body = { id: (seams.uuid ?? uuid)(), lane: open.lane, prompt: text, attachments, mode: "acceptEdits", provider: l.agent, session, wt: l.wt, model: l.model, effort: l.effort, auto_commit: true };
         await sent(`${base}/send`, body);
       }
       here({ sending: false });
@@ -416,8 +487,12 @@ export function start(pairing: Pairing | "bad" | undefined, seams: Seams): Contr
   async function stop() {
     const open = store.get().open;
     const l = info();
-    if (!open || (l && readOnly(l))) return;
-    await calls.post(`/p/${open.project}/api/chat/stop?lane=${encodeURIComponent(open.lane)}`).catch((why) => lane({ failed: said(why, "Couldn’t reach the computer to stop it.") }));
+    if (!open || (l && readOnly(l) && !typed(l))) return;
+    const stopped = l && typed(l)
+      // A terminal's agent stops on the key a person would press there.
+      ? calls.post(`/p/${open.project}/api/term/send`, { lane: open.lane, key: "interrupt" })
+      : calls.post(`/p/${open.project}/api/chat/stop?lane=${encodeURIComponent(open.lane)}`);
+    await stopped.catch((why) => lane({ failed: said(why, "Couldn’t reach the computer to stop it.") }));
   }
 
   /** The request that answers `card` with `choice`, as the window would make it. */
@@ -469,7 +544,9 @@ export function start(pairing: Pairing | "bad" | undefined, seams: Seams): Contr
     open,
     leave,
     send,
+    attach,
     stop,
+    earlier: () => further?.(),
     answer,
     close() {
       over = true;

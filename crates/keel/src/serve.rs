@@ -1542,6 +1542,9 @@ async fn api_raw(
     }
 }
 
+/// The least a first read takes however little was asked for: one long turn's worth.
+const SMALLEST_WINDOW: u64 = 64 * 1024;
+
 #[derive(serde::Deserialize)]
 struct TailQuery {
     id: String,
@@ -1559,6 +1562,10 @@ struct TailQuery {
     /// follows the session, and a second follower would run the turn's checks, facts and commit
     /// twice and end a running turn when the phone locks and its stream drops.
     reader: Option<String>,
+    /// How much of the transcript's end a first read takes, in bytes, when less than the usual
+    /// is wanted. A phone draws the last few turns: sent the whole 8 MB tail of a long session
+    /// it took most of a minute to open a lane, and did it again on every reconnect.
+    window: Option<u64>,
 }
 
 impl TailQuery {
@@ -1568,6 +1575,14 @@ impl TailQuery {
 
     /// Whether this stream takes on a session's lifecycle (follower, task memory) at catch-up:
     /// never for a reader, and never for a session a lane in this daemon is driving.
+    /// The bytes a first read takes: the asked-for window within what any read may take, and
+    /// never so little that the last turn is cut out of it.
+    fn first_read(&self) -> u64 {
+        self.window.map_or(keel_workspace::MAX_READ, |w| {
+            w.clamp(SMALLEST_WINDOW, keel_workspace::MAX_READ)
+        })
+    }
+
     fn drives(&self, owned: bool) -> bool {
         !owned && !matches!(self.reader.as_deref(), Some("1" | "true"))
     }
@@ -1722,7 +1737,8 @@ async fn api_session_tail(
             // Every read is off the executor, and bounded: the first is the tail of the file,
             // not the file, and none takes more than `MAX_READ` in one go.
             let read: Option<(Vec<String>, u64, u64)> = if first && from == 0 {
-                blocking(move || t?.tail_last(keel_workspace::MAX_READ), None).await
+                let most = query.first_read();
+                blocking(move || t?.tail_last(most), None).await
             } else {
                 blocking(move || t?.tail(from).map(|(l, n)| (l, n, 0)), None).await
             };
@@ -3286,6 +3302,7 @@ mod tests {
                 ops: Some("1".into()),
                 agent: agent.clone(),
                 reader: None,
+                window: None,
             };
             let response =
                 api_session_tail(State(state.clone()), Checkout(repo.clone()), Query(query)).await;
@@ -3312,6 +3329,7 @@ mod tests {
             ops: Some("1".into()),
             agent: None,
             reader: reader.map(str::to_owned),
+            window: None,
         };
         assert!(query(None).drives(false), "the window's stream follows");
         assert!(
@@ -3319,6 +3337,25 @@ mod tests {
             "a lane's own session is its chat task's"
         );
         assert!(!query(Some("1")).drives(false), "a reader never follows");
+    }
+
+    /// A phone's window is honoured within bounds: never past what any read takes, never so
+    /// small that the last turn falls outside it, and absent means the usual.
+    #[test]
+    fn a_tail_window_is_kept_within_bounds() {
+        let query = |window| TailQuery {
+            id: "s".into(),
+            cwd: None,
+            from: 0,
+            ops: None,
+            agent: None,
+            reader: None,
+            window,
+        };
+        assert_eq!(query(None).first_read(), keel_workspace::MAX_READ);
+        assert_eq!(query(Some(1)).first_read(), SMALLEST_WINDOW);
+        assert_eq!(query(Some(u64::MAX)).first_read(), keel_workspace::MAX_READ);
+        assert_eq!(query(Some(500_000)).first_read(), 500_000);
     }
 
     /// A process that went within 5 s of its last write is still ended: "alive" holds until the

@@ -1,0 +1,79 @@
+// What an agent writes is drawn as formatted text, and half-written or hostile text stays text.
+import type { ComponentChildren, VNode } from "preact";
+import { expect, test } from "vitest";
+import { formatted } from "../src/markdown";
+import { asked } from "../src/turn";
+
+/** The drawn tree with just enough of a DOM's questions to ask it, since the tests run without one. */
+class Drawn {
+  constructor(readonly nodes: ComponentChildren[]) {}
+  private walk(node: ComponentChildren, into: VNode[]) {
+    if (Array.isArray(node)) return node.forEach((n) => this.walk(n, into));
+    if (!node || typeof node !== "object" || !("props" in node)) return;
+    into.push(node);
+    this.walk((node.props as { children?: ComponentChildren }).children, into);
+  }
+  all(tag: string): Drawn[] {
+    const found: VNode[] = [];
+    this.walk(this.nodes, found);
+    return found.filter((n) => n.type === tag || (tag === "heading" && (n.props as { role?: string }).role === "heading")).map((n) => new Drawn([n]));
+  }
+  get text(): string {
+    const say = (n: ComponentChildren): string => (Array.isArray(n) ? n.map(say).join("") : n && typeof n === "object" && "props" in n ? say((n.props as { children?: ComponentChildren }).children) : n === null || n === undefined || typeof n === "boolean" ? "" : String(n));
+    return say(this.nodes);
+  }
+  attr(name: string): unknown {
+    return ((this.nodes[0] as VNode).props as Record<string, unknown>)[name];
+  }
+  /** This element's own child elements. */
+  get children(): Drawn[] {
+    const kids = ((this.nodes[0] as VNode).props as { children?: ComponentChildren }).children;
+    return (Array.isArray(kids) ? kids.flat() : [kids]).filter((k) => k && typeof k === "object" && "props" in k).map((k) => new Drawn([k]));
+  }
+}
+
+const drawn = (text: string) => new Drawn(formatted(text));
+
+test("headings, emphasis, inline code and links are elements, not symbols", () => {
+  const el = drawn("## Plan\n\nRun **all** the *tests* with `make check`, see [docs](https://example.com/a) or https://example.com/b.");
+  expect(el.all("heading")[0].text).toBe("Plan");
+  expect(el.all("strong")[0].text).toBe("all");
+  expect(el.all("em")[0].text).toBe("tests");
+  expect(el.all("code")[0].text).toBe("make check");
+  expect(el.all("a").map((a) => a.attr("href"))).toEqual(["https://example.com/a", "https://example.com/b"]);
+  expect(el.text).not.toMatch(/[*#`]/);
+});
+
+test("lists nest by indent and keep a wrapped line with its item", () => {
+  const el = drawn("- one\n  - inner\n- two\n  continued\n\n1. first\n2. second");
+  const [outer, inner] = el.all("ul");
+  expect(outer.children.length).toBe(2);
+  expect(inner.text).toBe("inner");
+  expect(outer.children[1].text).toBe("two continued");
+  expect(el.all("ol")[0].children.length).toBe(2);
+});
+
+test("a table is a table, and code keeps its symbols", () => {
+  const el = drawn("| File | State |\n|---|---|\n| `a.ts` | **done** |\n\n```ts\nconst a = **b**;\n```");
+  expect(el.all("th").map((th) => th.text)).toEqual(["File", "State"]);
+  expect(el.all("td")[0].all("code")[0].text).toBe("a.ts");
+  expect(el.all("pre")[0].text).toBe("const a = **b**;");
+});
+
+test("text still streaming in is drawn as far as it goes", () => {
+  expect(drawn("so **this is not closed").text).toBe("so **this is not closed");
+  expect(drawn("```\nhalf a block").all("pre")[0].text).toBe("half a block");
+});
+
+test("nothing an agent writes becomes markup or a link that is not a web address", () => {
+  const el = drawn("<img src=x onerror=alert(1)> [x](javascript:alert(1))");
+  expect(el.all("img")).toEqual([]);
+  expect(el.all("a")).toEqual([]);
+  expect(el.text).toContain("<img src=x");
+});
+
+test("a prompt is shown as the person wrote it, with its pictures counted", () => {
+  expect(asked('<pasted_content id="df84">\nWhat is this?\n\nAttached files in this checkout (read them):\n.keel/attachments/1-photo.jpg\n</pasted_content id="df84">')).toEqual({ words: "What is this?", pictures: 1 });
+  expect(asked("What is this? Attached files in this checkout (read them): .keel/attachments/1-a.jpg .keel/attachments/2-b.jpg")).toEqual({ words: "What is this?", pictures: 2 });
+  expect(asked("Just words")).toEqual({ words: "Just words", pictures: 0 });
+});

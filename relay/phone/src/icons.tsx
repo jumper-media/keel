@@ -15,6 +15,7 @@ const PATHS = {
   terminal: "M5 7l5 5-5 5M12 17h7",
   laptop: "M5 6h14v9H5zM3 18h18",
   pause: "M8 12h8",
+  photo: "M4 7a2 2 0 012-2h12a2 2 0 012 2v10a2 2 0 01-2 2H6a2 2 0 01-2-2zM4 16l4.5-4.5 3.5 3.5 3-3 5 5M9 9.5v.01",
   sparkle: "M12 4v4M12 16v4M4 12h4M16 12h4M7 7l2 2M15 15l2 2M17 7l-2 2M9 15l-2 2",
 } as const;
 

@@ -21,14 +21,28 @@ export async function nativeFetch(input: RequestInfo | URL, init: RequestInit = 
   const body = init.body ? [...new Uint8Array(init.body as ArrayBuffer | Uint8Array)] : undefined;
   const headers = [...new Headers(init.headers).entries()];
   const ask = { id, method: init.method ?? "GET", path: String(input), headers, body };
-  init.signal?.addEventListener("abort", () => void invoke("direct_cancel", { id }));
+  // The native side stops the request and sends nothing more, so the stream is ended here:
+  // without that a cancelled stream's reader waited forever, and whatever followed it never ran.
+  let ended: ((why: Error) => void) | undefined;
+  init.signal?.addEventListener("abort", () => {
+    void invoke("direct_cancel", { id });
+    ended?.(new DOMException("The request was cancelled.", "AbortError"));
+  });
   const head = await invoke<{ status: number; headers: [string, string][] }>("direct_request", { ask, channel });
   const stream = new ReadableStream<Uint8Array>({
     start(controller) {
+      let over = false;
+      const finish = (act: () => void) => {
+        if (over) return;
+        over = true;
+        act();
+      };
+      ended = (why) => finish(() => controller.error(why));
       push = (part) => {
+        if (over) return;
         if (part.kind === "data") controller.enqueue(new Uint8Array(part.bytes));
-        else if (part.kind === "end") controller.close();
-        else controller.error(new TypeError(part.reason));
+        else if (part.kind === "end") finish(() => controller.close());
+        else finish(() => controller.error(new TypeError(part.reason)));
       };
       early.splice(0).forEach(push);
     },

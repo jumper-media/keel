@@ -81,7 +81,9 @@ export async function desk(route: (asked: Asked) => Reply): Promise<Desk> {
     }
   }
   async function answer(c: Computer, id: number, request: { head: Asked; body: string }) {
-    const head = { ...request.head, body: request.body ? JSON.parse(request.body) : undefined };
+    // A file arrives as bytes, not JSON: kept as the text it decoded to.
+    const parsed = (body: string) => { try { return JSON.parse(body); } catch { return body; } };
+    const head = { ...request.head, body: request.body ? parsed(request.body) : undefined };
     asked.push(head);
     const reply = route(head);
     if ("events" in reply) {

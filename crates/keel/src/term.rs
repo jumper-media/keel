@@ -241,7 +241,32 @@ const SUBMIT_GAP: std::time::Duration = std::time::Duration::from_millis(80);
 #[derive(serde::Deserialize)]
 pub struct Typed {
     lane: String,
+    #[serde(default)]
     text: String,
+    /// Files uploaded through `/api/attach`, named to the agent the way a chat turn names them.
+    #[serde(default)]
+    attachments: Vec<crate::agent::Attachment>,
+    /// `interrupt` in place of words: the Esc that stops what the agent is doing.
+    #[serde(default)]
+    key: Option<String>,
+}
+
+/// What every agent's TUI takes as "stop what you are doing".
+const INTERRUPT: &[u8] = b"\x1b";
+
+/// The words with their uploaded files named after them. On one line when the words are: a
+/// message with a newline goes as a paste, which an agent's TUI may wrap in its own markers, and
+/// a picture is no reason to turn a one-line message into one.
+fn with_files(text: &str, attachments: &[crate::agent::Attachment]) -> String {
+    let named = crate::agent::with_attachments(text.to_string(), attachments);
+    if text.contains('\n') {
+        return named;
+    }
+    named
+        .split('\n')
+        .filter(|line| !line.trim().is_empty())
+        .collect::<Vec<_>>()
+        .join(" ")
 }
 
 /// The bytes a message is typed as. Several lines go as one bracketed paste, which every agent's
@@ -264,8 +289,10 @@ pub async fn send(axum::Json(typed): axum::Json<Typed>) -> Response {
     // no-blocking: hands bytes to the PTY's own thread over a channel.
     use crate::lock::Locked;
     use axum::http::StatusCode;
-    let text = typed.text.trim_end();
-    if text.trim().is_empty() || text.len() > MAX_TYPED {
+    let interrupt = typed.key.as_deref() == Some("interrupt");
+    let text = with_files(typed.text.trim(), &typed.attachments);
+    let text = text.trim();
+    if !interrupt && (text.is_empty() || text.len() > MAX_TYPED) {
         return (
             StatusCode::BAD_REQUEST,
             "Nothing to send, or too much at once.",
@@ -283,6 +310,10 @@ pub async fn send(axum::Json(typed): axum::Json<Typed>) -> Response {
         )
             .into_response();
     };
+    if interrupt {
+        let sent = input.send(Cmd::Input(INTERRUPT.to_vec())).is_ok();
+        return axum::Json(serde_json::json!({ "ok": sent })).into_response();
+    }
     if input.send(Cmd::Input(keystrokes(text))).is_err() {
         return (StatusCode::CONFLICT, "This lane's terminal just closed.").into_response();
     }
@@ -867,6 +898,8 @@ mod tests {
         axum::Json(Typed {
             lane: lane.into(),
             text: text.into(),
+            attachments: Vec::new(),
+            key: None,
         })
     }
 
@@ -913,6 +946,37 @@ mod tests {
             send(typed("typed-lane", "  ")).await.status(),
             axum::http::StatusCode::BAD_REQUEST
         );
+    }
+
+    /// Stop is one Esc and no Enter; an attached file is named to the agent after the words.
+    #[tokio::test]
+    async fn stop_is_an_escape_and_an_attachment_is_named() {
+        let (tx, rx) = std::sync::mpsc::channel();
+        let _held = Typist::hold("keyed-lane".into(), tx);
+        let stop = axum::Json(Typed {
+            lane: "keyed-lane".into(),
+            text: String::new(),
+            attachments: Vec::new(),
+            key: Some("interrupt".into()),
+        });
+        assert!(send(stop).await.status().is_success());
+        assert_eq!(bytes(&rx), vec![b"\x1b".to_vec()]);
+        let shot = crate::agent::Attachment {
+            path: ".keel/attachments/1-shot.jpg".into(),
+            name: "shot.jpg".into(),
+            mime: None,
+        };
+        let with = axum::Json(Typed {
+            lane: "keyed-lane".into(),
+            text: String::new(),
+            attachments: vec![shot],
+            key: None,
+        });
+        assert!(send(with).await.status().is_success());
+        let typed = String::from_utf8(bytes(&rx)[0].clone()).unwrap();
+        // One line, so it is typed rather than pasted.
+        assert!(typed.contains(".keel/attachments/1-shot.jpg") && !typed.contains('\n'));
+        assert!(!typed.starts_with("\x1b[200~"));
     }
 
     /// A socket that closes after a newer one took its lane leaves the newer one typeable.

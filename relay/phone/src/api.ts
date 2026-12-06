@@ -22,6 +22,8 @@ export class Refused extends Error {
 export interface Api {
   get<T>(path: string): Promise<T>;
   post<T>(path: string, body?: unknown): Promise<T>;
+  /** Post bytes as they are: a file, for the computer to keep. */
+  upload<T>(path: string, bytes: Uint8Array): Promise<T>;
   /** An event stream. Ends when the stream does; throws when it is cut. `stop` ends it early. */
   stream(path: string): { events: AsyncGenerator<ServerEvent>; stop(): void };
 }
@@ -44,7 +46,10 @@ export function api(connection: Transport, token: () => string | undefined, unau
     return said;
   }
   async function ask(method: string, path: string, body?: unknown) {
-    const answer = await connection.request({ method, path, headers: headers(body !== undefined), body: body === undefined ? undefined : utf8(JSON.stringify(body)) });
+    // Bytes go as they are; anything else is JSON.
+    const raw = body instanceof Uint8Array;
+    const sent = body === undefined ? undefined : raw ? body : utf8(JSON.stringify(body));
+    const answer = await connection.request({ method, path, headers: headers(body !== undefined && !raw), body: sent });
     if (answer.status >= OK && answer.status < MULTIPLE_CHOICES) return answer;
     const said = await whole(answer.body, answer.cancel);
     if (answer.status === UNAUTHORIZED) unauthorized();
@@ -58,6 +63,7 @@ export function api(connection: Transport, token: () => string | undefined, unau
   return {
     get: (path) => json("GET", path),
     post: (path, body) => json("POST", path, body ?? {}),
+    upload: (path, bytes) => json("POST", path, bytes),
     stream(path) {
       let cancel: (() => void) | undefined;
       let stopped = false;

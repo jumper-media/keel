@@ -29,6 +29,7 @@ function routes(world: World) {
     if (path === "/p/p1/api/lanes" && (world as { broken?: boolean }).broken) return { status: 502, text: "That project is not open." };
     if (path === "/p/p1/api/lanes") return { json: [{ ...LANE, ...world.lane, running: world.busy }] };
     if (path === "/p/p1/api/approve/open") return { json: world.cards };
+    if (path === "/p/p1/api/attach") return { json: { path: ".keel/attachments/1-photo.jpg", bytes: 3 } };
     if (path === "/p/p1/api/chat/events" || path === "/p/p1/api/events" || path === "/p/p1/api/session/tail") return { events: true };
     if (path === "/p/p1/api/chat/control" && (asked.body as { method: string }).method === "steer") return world.steer;
     if (path === "/p/p1/api/approve/answer" && (world as { late?: boolean }).late) return { json: { ok: false } };
@@ -136,7 +137,7 @@ test("a message is sent as the window would send it, once", async () => {
   await far.until(() => state().open);
   expect(await app.send("Run the tests")).toBe(true);
   const sent = far.asked.find((a) => a.path === "/p/p1/api/chat/send")!;
-  expect(sent.body).toEqual({ id: "submission-1", lane: "lane-1", prompt: "Run the tests", mode: "acceptEdits", provider: "agent-b", session: "s-1", model: "m", auto_commit: true });
+  expect(sent.body).toEqual({ id: "submission-1", lane: "lane-1", prompt: "Run the tests", attachments: [], mode: "acceptEdits", provider: "agent-b", session: "s-1", model: "m", auto_commit: true });
   expect(await app.send("   ")).toBe(false);
 });
 
@@ -232,7 +233,7 @@ test("a terminal lane follows its transcript as a reader, from the start on ever
   app.open("p1", "lane-1");
   const tails = () => far.asked.filter((a) => a.path.startsWith("/p/p1/api/session/tail"));
   await far.until(() => tails().length === 1);
-  expect(tails()[0].path).toBe("/p/p1/api/session/tail?id=s-1&agent=agent-c&ops=1&from=0&reader=1&wt=fix");
+  expect(tails()[0].path).toBe("/p/p1/api/session/tail?id=s-1&agent=agent-c&ops=1&from=0&reader=1&window=600000&wt=fix");
   expect(far.asked.some((a) => a.path.startsWith("/p/p1/api/chat/events"))).toBe(false);
   await far.push("/p/p1/api/session/tail", "turn", [{ turn: "u1", op: "open", prompt: "Fix the flaky test" }]);
   await far.push("/p/p1/api/session/tail", "caught-up", 120);
@@ -257,7 +258,23 @@ test("a terminal lane is typed into on the computer's terminal, never sent a tur
   expect(await app.send("also lint")).toBe(true);
   await app.stop();
   const posts = far.asked.filter((a) => a.method === "POST");
-  expect(posts).toEqual([expect.objectContaining({ path: "/p/p1/api/term/send", body: { lane: "lane-1", text: "also lint" } })]);
+  expect(posts).toEqual([
+    expect.objectContaining({ path: "/p/p1/api/term/send", body: { lane: "lane-1", text: "also lint", attachments: [] } }),
+    // Stop is the key a person would press in that terminal.
+    expect.objectContaining({ path: "/p/p1/api/term/send", body: { lane: "lane-1", key: "interrupt" } }),
+  ]);
+});
+
+test("a picture is kept on the computer in the lane's checkout, then sent with the message", async () => {
+  const { far, state, app } = await begin({ token: "tok", confirmed: true }, { lane: TERMINAL });
+  await far.until(() => state().projects);
+  app.open("p1", "lane-1");
+  await far.until(() => state().open);
+  const kept = await app.attach(new Uint8Array([1, 2, 3]), "photo.jpg");
+  expect(kept).toEqual({ path: ".keel/attachments/1-photo.jpg", name: "photo.jpg", mime: "image/jpeg" });
+  expect(far.asked.find((a) => a.path.startsWith("/p/p1/api/attach"))!.path).toBe("/p/p1/api/attach?name=photo.jpg&wt=fix");
+  expect(await app.send("", [kept!])).toBe(true);
+  expect(far.asked.at(-1)).toMatchObject({ path: "/p/p1/api/term/send", body: { lane: "lane-1", text: "", attachments: [kept] } });
 });
 
 test("a lane running outside the app is not typed into from the phone", async () => {
@@ -308,4 +325,16 @@ test("the open lane reads its own cards, not the polled list", () => {
 
 test("a card asked both ways is waiting once", () => {
   expect(waiting(opened({ cards: [card("c1")] }, { asked: [card("c1"), card("c2")] })).map((c) => c.id)).toEqual(["c1", "c2"]);
+});
+
+test("a long lane is read from its end, and further back when asked", async () => {
+  const { far, state, app } = await begin({ token: "tok", confirmed: true }, { lane: TERMINAL });
+  await far.until(() => state().projects);
+  app.open("p1", "lane-1");
+  await far.until(() => far.asked.some((a) => a.path.includes("window=600000")));
+  await far.push("/p/p1/api/session/tail", "truncated", { records: 0, bytes: 9 });
+  await far.until(() => state().open?.view.cut);
+  app.earlier();
+  // At once, with four times the window: not after the wait a dropped stream gets.
+  await far.until(() => far.asked.some((a) => a.path.includes("window=2400000")));
 });

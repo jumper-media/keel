@@ -2686,7 +2686,7 @@ mod attach_tests {
 /// where the agent reads them with its own file tool. They were dropped without a word before —
 /// the person attached a screenshot and the agent never heard of it. Only Keel's own upload
 /// folder is named: anything else in the list did not come from `attach`.
-fn with_attachments(prompt: String, attachments: &[Attachment]) -> String {
+pub(crate) fn with_attachments(prompt: String, attachments: &[Attachment]) -> String {
     naming(
         prompt,
         attachments,
