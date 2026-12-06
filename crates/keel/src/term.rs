@@ -10,6 +10,7 @@
 use axum::extract::ws::{Message, WebSocket, WebSocketUpgrade};
 use axum::response::{IntoResponse, Response};
 use portable_pty::{CommandBuilder, NativePtySystem, PtySize, PtySystem};
+use std::sync::Arc;
 
 /// The shell to run. Honour the user's own, since their prompt, aliases and PATH live there.
 #[cfg(unix)]
@@ -209,16 +210,160 @@ fn typists() -> &'static std::sync::Mutex<Typists> {
     TYPISTS.get_or_init(Default::default)
 }
 
-/// One terminal's place in [`typists`], for as long as its socket is open.
-struct Typist(String, u64);
+/// The most of a terminal's output kept for a second screen: one relay window. A screen that
+/// connects late is sent this much and then follows; it is memory, and it goes with the socket.
+const RING: usize = 256 * 1024;
+/// The most one `out` event carries, so that as base64 it is one relay frame.
+const CHUNK: usize = 24 * 1024;
+/// How often a watcher is sent what was written: a TUI repaints many times a second, and a
+/// phone on a mobile network should be sent the result rather than every step of it.
+const COALESCE: std::time::Duration = std::time::Duration::from_millis(50);
+
+/// What a lane's terminal has written lately, for a second screen to watch.
+///
+/// A ring of bytes with the absolute offset of its first one, so each watcher is only a
+/// cursor: a slow one is sent less often and never queued for, and one that fell behind the
+/// ring is told to start over from what is left.
+struct Recent {
+    ring: std::collections::VecDeque<u8>,
+    /// How many bytes were written before `ring[0]`.
+    start: u64,
+    /// The window's own grid: what the terminal is sized to when no phone has it open.
+    desk: (u16, u16),
+    /// A phone's grid, while one has the terminal open: the terminal is sized to it, as a
+    /// terminal shared by two screens is sized to the smaller, and given back when it leaves.
+    phone: Option<(u16, u16)>,
+    /// The terminal's input, for resizing it; gone once it has ended, so this never keeps a
+    /// closed terminal's program alive.
+    input: Option<std::sync::mpsc::Sender<Cmd>>,
+    ended: bool,
+}
+
+impl Recent {
+    /// The grid the terminal is drawn at now.
+    fn size(&self) -> (u16, u16) {
+        self.phone.unwrap_or(self.desk)
+    }
+
+    /// Size the terminal to `phone`, or back to the window's own.
+    fn fit(&mut self, phone: Option<(u16, u16)>) {
+        self.phone = phone;
+        let (cols, rows) = self.size();
+        if let Some(input) = &self.input {
+            let _ = input.send(Cmd::Resize(cols, rows));
+        }
+    }
+}
+
+/// One lane's terminal as a second screen sees it. `changed` wakes its watchers.
+struct Screen {
+    recent: std::sync::Mutex<Recent>,
+    changed: tokio::sync::watch::Sender<u64>,
+}
+
+/// What a watcher is sent on one wake.
+#[derive(Debug, Default, PartialEq)]
+struct Step {
+    /// The watcher's place was dropped from the ring: clear, then draw what follows.
+    reset: bool,
+    bytes: Vec<u8>,
+    size: (u16, u16),
+    ended: bool,
+}
+
+impl Screen {
+    #[cfg(test)]
+    fn new(size: (u16, u16)) -> Self {
+        Self::over(size, None)
+    }
+
+    fn over(size: (u16, u16), input: Option<std::sync::mpsc::Sender<Cmd>>) -> Self {
+        Screen {
+            recent: std::sync::Mutex::new(Recent {
+                ring: std::collections::VecDeque::new(),
+                start: 0,
+                desk: size,
+                phone: None,
+                input,
+                ended: false,
+            }),
+            changed: tokio::sync::watch::channel(0).0,
+        }
+    }
+
+    fn change(&self, with: impl FnOnce(&mut Recent)) {
+        use crate::lock::Locked;
+        with(&mut self.recent.locked());
+        self.changed.send_modify(|version| *version += 1);
+    }
+
+    /// Output as the window was sent it. Past `RING`, the oldest goes.
+    fn push(&self, bytes: &[u8]) {
+        self.change(|recent| {
+            recent.ring.extend(bytes);
+            let over = recent.ring.len().saturating_sub(RING);
+            recent.ring.drain(..over);
+            recent.start += over as u64;
+        });
+    }
+
+    /// The next of it for a watcher at `cursor`, and where that leaves the cursor.
+    fn after(&self, cursor: Option<u64>) -> (Step, u64) {
+        use crate::lock::Locked;
+        let recent = self.recent.locked();
+        let end = recent.start + recent.ring.len() as u64;
+        // A first read starts at the oldest kept; so does a watcher the ring has passed.
+        let reset = cursor.is_some_and(|at| at < recent.start);
+        let from = cursor.filter(|_| !reset).unwrap_or(recent.start);
+        let skip = (from - recent.start) as usize;
+        let bytes: Vec<u8> = recent.ring.iter().skip(skip).take(CHUNK).copied().collect();
+        let next = from + bytes.len() as u64;
+        let step = Step {
+            reset,
+            bytes,
+            size: recent.size(),
+            // Only once everything written has been sent: the last output is not cut off.
+            ended: recent.ended && next == end,
+        };
+        (step, next)
+    }
+}
+
+/// Each lane's mirror, with the id of the socket that put it there (see [`Typists`]).
+type Screens = std::collections::HashMap<String, (u64, Arc<Screen>)>;
+
+fn screens() -> &'static std::sync::Mutex<Screens> {
+    static SCREENS: std::sync::OnceLock<std::sync::Mutex<Screens>> = std::sync::OnceLock::new();
+    SCREENS.get_or_init(Default::default)
+}
+
+/// One terminal's place in [`typists`] and [`screens`], for as long as its socket is open.
+struct Typist {
+    lane: String,
+    id: u64,
+    screen: Arc<Screen>,
+}
 
 impl Typist {
+    #[cfg(test)]
     fn hold(lane: String, input: std::sync::mpsc::Sender<Cmd>) -> Self {
+        Self::hold_sized(lane, input, DEFAULT_SIZE)
+    }
+
+    fn hold_sized(lane: String, input: std::sync::mpsc::Sender<Cmd>, size: (u16, u16)) -> Self {
         use crate::lock::Locked;
         static N: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
         let id = N.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        let screen = Arc::new(Screen::over(size, Some(input.clone())));
         typists().locked().insert(lane.clone(), (id, input));
-        Typist(lane, id)
+        // A newer terminal for the lane takes its place; the older one's watchers are told it ended.
+        if let Some((_, old)) = screens()
+            .locked()
+            .insert(lane.clone(), (id, screen.clone()))
+        {
+            old.change(|recent| (recent.ended, recent.input) = (true, None));
+        }
+        Typist { lane, id, screen }
     }
 }
 
@@ -226,9 +371,25 @@ impl Drop for Typist {
     fn drop(&mut self) {
         use crate::lock::Locked;
         let mut typists = typists().locked();
-        if typists.get(&self.0).is_some_and(|(id, _)| *id == self.1) {
-            typists.remove(&self.0);
+        if typists
+            .get(&self.lane)
+            .is_some_and(|(id, _)| *id == self.id)
+        {
+            typists.remove(&self.lane);
         }
+        drop(typists);
+        let mut screens = screens().locked();
+        if screens
+            .get(&self.lane)
+            .is_some_and(|(id, _)| *id == self.id)
+        {
+            screens.remove(&self.lane);
+        }
+        drop(screens);
+        // Every way a terminal goes (its program exits, its window closes) passes here, so a
+        // watcher is never left waiting on one that is gone.
+        self.screen
+            .change(|recent| (recent.ended, recent.input) = (true, None));
     }
 }
 
@@ -249,16 +410,146 @@ pub struct Typed {
     /// `interrupt` in place of words: the Esc that stops what the agent is doing.
     #[serde(default)]
     key: Option<String>,
+    /// Keystrokes exactly as a keyboard sent them, with no Enter added: a phone typing into the
+    /// live terminal. A paired phone can already open a terminal of its own (`/api/term/ws`),
+    /// so this reaches nothing new.
+    #[serde(default)]
+    raw: Option<String>,
+    /// The phone's grid: the terminal is sized to it for as long as the phone watches.
+    #[serde(default)]
+    resize: Option<Grid>,
 }
 
-/// What every agent's TUI takes as "stop what you are doing".
-const INTERRUPT: &[u8] = b"\x1b";
+#[derive(serde::Deserialize, Clone, Copy)]
+struct Grid {
+    cols: u16,
+    rows: u16,
+}
+
+/// The most keystrokes one call carries: a burst of typing, or a paste from the phone.
+const MAX_RAW: usize = 16 * 1024;
+
+/// The bytes of a named key, as a terminal sends them. A phone names keys and never sends bytes
+/// of its own choosing here: what can be pressed is this table.
+fn key_bytes(key: &str) -> Option<Vec<u8>> {
+    let fixed: &[u8] = match key {
+        // What every agent's TUI takes as "stop what you are doing".
+        "interrupt" | "esc" => b"\x1b",
+        "tab" => b"\t",
+        "enter" => b"\r",
+        "up" => b"\x1b[A",
+        "down" => b"\x1b[B",
+        "right" => b"\x1b[C",
+        "left" => b"\x1b[D",
+        _ => {
+            let letter = key.strip_prefix("ctrl-")?;
+            let &[byte] = letter.as_bytes() else {
+                return None;
+            };
+            // Ctrl with a letter is that letter's low five bits: ^C is 3.
+            return byte.is_ascii_lowercase().then(|| vec![byte & 0x1f]);
+        }
+    };
+    Some(fixed.to_vec())
+}
+
+#[derive(serde::Deserialize)]
+pub struct Watched {
+    lane: String,
+}
+
+/// `GET /api/term/watch?lane=`: what the lane's agent terminal is showing, as it is written.
+///
+/// How a second screen sees a terminal lane live. `size` says the grid the bytes were written
+/// for, `out` carries them (base64), `reset` means clear first, and `ended` closes the stream
+/// when the terminal has gone. Refused, like `send`, when no terminal is open for the lane.
+pub async fn watch(axum::extract::Query(q): axum::extract::Query<Watched>) -> Response {
+    // no-blocking: copies from a ring in memory.
+    use crate::lock::Locked;
+    use axum::response::sse::{Event, KeepAlive, Sse};
+    use base64::Engine;
+    let screen = screens().locked().get(&q.lane).map(|(_, s)| s.clone());
+    let Some(screen) = screen else {
+        return (axum::http::StatusCode::CONFLICT, NO_TERMINAL).into_response();
+    };
+    let (tx, rx) = tokio::sync::mpsc::channel::<Result<Event, std::convert::Infallible>>(8);
+    tokio::spawn(async move {
+        // However this watcher goes, the terminal gets the window's size back.
+        let _back = Unfit(screen.clone());
+        let mut changed = screen.changed.subscribe();
+        let (mut cursor, mut size) = (None, None);
+        loop {
+            let (step, next) = screen.after(cursor);
+            let mut events = Vec::new();
+            if size != Some(step.size) {
+                size = Some(step.size);
+                let grid = serde_json::json!({ "cols": step.size.0, "rows": step.size.1 });
+                events.push(Event::default().event("size").data(grid.to_string()));
+            }
+            if step.reset {
+                events.push(Event::default().event("reset").data("{}"));
+            }
+            if !step.bytes.is_empty() {
+                let text = base64::engine::general_purpose::STANDARD.encode(&step.bytes);
+                events.push(Event::default().event("out").data(text));
+            }
+            if step.ended {
+                events.push(Event::default().event("ended").data("{}"));
+            }
+            for event in events {
+                if tx.send(Ok(event)).await.is_err() {
+                    return;
+                }
+            }
+            if step.ended {
+                return;
+            }
+            let caught_up = cursor == Some(next);
+            cursor = Some(next);
+            // More is already waiting when a full chunk came back: send it before sleeping.
+            if caught_up {
+                // Waits for output or for the phone to go, whichever is first: left waiting on
+                // output alone, a watcher of a quiet terminal outlived the phone that opened it.
+                tokio::select! {
+                    woke = changed.changed() => if woke.is_err() { return },
+                    () = tx.closed() => return,
+                }
+            }
+            tokio::time::sleep(COALESCE).await;
+        }
+    });
+    Sse::new(tokio_stream::wrappers::ReceiverStream::new(rx))
+        .keep_alive(KeepAlive::default())
+        .into_response()
+}
+
+/// Gives a terminal back to the window's size when the phone watching it goes.
+struct Unfit(Arc<Screen>);
+
+impl Drop for Unfit {
+    fn drop(&mut self) {
+        self.0.change(|recent| {
+            if recent.phone.is_some() {
+                recent.fit(None);
+            }
+        });
+    }
+}
+
+/// What a second screen is told when the lane has no terminal open on the computer.
+const NO_TERMINAL: &str =
+    "This lane's terminal isn't open on the computer. Open it there, then send again.";
 
 /// The words with their uploaded files named after them. On one line when the words are: a
 /// message with a newline goes as a paste, which an agent's TUI may wrap in its own markers, and
 /// a picture is no reason to turn a one-line message into one.
 fn with_files(text: &str, attachments: &[crate::agent::Attachment]) -> String {
-    let named = crate::agent::with_attachments(text.to_string(), attachments);
+    let named = typeable(&crate::agent::with_attachments(
+        text.to_string(),
+        attachments,
+    ));
+    let text = typeable(text);
+    let text = text.as_str();
     if text.contains('\n') {
         return named;
     }
@@ -267,6 +558,15 @@ fn with_files(text: &str, attachments: &[crate::agent::Attachment]) -> String {
         .filter(|line| !line.trim().is_empty())
         .collect::<Vec<_>>()
         .join(" ")
+}
+
+/// Words as a keyboard could type them: no escape and no control character but a newline or a
+/// tab. Words are typed inside a paste, and an escape in them could end the paste early and
+/// have what follows read as keys; keys are pressed by name (`key_bytes`), never smuggled in text.
+fn typeable(text: &str) -> String {
+    text.chars()
+        .filter(|c| !c.is_control() || matches!(c, '\n' | '\t'))
+        .collect()
 }
 
 /// The bytes a message is typed as. Several lines go as one bracketed paste, which every agent's
@@ -289,7 +589,44 @@ pub async fn send(axum::Json(typed): axum::Json<Typed>) -> Response {
     // no-blocking: hands bytes to the PTY's own thread over a channel.
     use crate::lock::Locked;
     use axum::http::StatusCode;
-    let interrupt = typed.key.as_deref() == Some("interrupt");
+    if let Some(grid) = typed.resize {
+        let fits = |n: u16| (SMALLEST..=LARGEST).contains(&n);
+        let screen = screens().locked().get(&typed.lane).map(|(_, s)| s.clone());
+        return match screen {
+            Some(screen) if fits(grid.cols) && fits(grid.rows) => {
+                screen.change(|recent| recent.fit(Some((grid.cols, grid.rows))));
+                axum::Json(serde_json::json!({ "ok": true })).into_response()
+            }
+            Some(_) => (StatusCode::BAD_REQUEST, "Not a size.").into_response(),
+            None => (StatusCode::CONFLICT, NO_TERMINAL).into_response(),
+        };
+    }
+    if let Some(raw) = typed.raw.as_deref() {
+        if raw.is_empty() || raw.len() > MAX_RAW {
+            return (
+                StatusCode::BAD_REQUEST,
+                "Nothing to type, or too much at once.",
+            )
+                .into_response();
+        }
+        let input = typists()
+            .locked()
+            .get(&typed.lane)
+            .map(|(_, tx)| tx.clone());
+        return match input {
+            Some(input) => {
+                let sent = input.send(Cmd::Input(raw.as_bytes().to_vec())).is_ok();
+                axum::Json(serde_json::json!({ "ok": sent })).into_response()
+            }
+            None => (StatusCode::CONFLICT, NO_TERMINAL).into_response(),
+        };
+    }
+    let key = match typed.key.as_deref().map(key_bytes) {
+        Some(None) => return (StatusCode::BAD_REQUEST, "Not a key.").into_response(),
+        Some(Some(bytes)) => Some(bytes),
+        None => None,
+    };
+    let interrupt = key.is_some();
     let text = with_files(typed.text.trim(), &typed.attachments);
     let text = text.trim();
     if !interrupt && (text.is_empty() || text.len() > MAX_TYPED) {
@@ -304,14 +641,10 @@ pub async fn send(axum::Json(typed): axum::Json<Typed>) -> Response {
         .get(&typed.lane)
         .map(|(_, tx)| tx.clone());
     let Some(input) = input else {
-        return (
-            StatusCode::CONFLICT,
-            "This lane's terminal isn't open on the computer. Open it there, then send again.",
-        )
-            .into_response();
+        return (StatusCode::CONFLICT, NO_TERMINAL).into_response();
     };
     if interrupt {
-        let sent = input.send(Cmd::Input(INTERRUPT.to_vec())).is_ok();
+        let sent = input.send(Cmd::Input(key.unwrap_or_default())).is_ok();
         return axum::Json(serde_json::json!({ "ok": sent })).into_response();
     }
     if input.send(Cmd::Input(keystrokes(text))).is_err() {
@@ -367,7 +700,9 @@ async fn session(
     let (out_tx, mut out_rx) = tokio::sync::mpsc::channel::<Out>(256);
     let (cmd_tx, cmd_rx) = std::sync::mpsc::channel::<Cmd>();
     // A lane's agent terminal can be typed into from a second screen while this socket owns it.
-    let typist = lane.map(|lane| Typist::hold(lane, cmd_tx.clone()));
+    let typist = lane.map(|lane| Typist::hold_sized(lane, cmd_tx.clone(), size));
+    let screen = typist.as_ref().map(|t| t.screen.clone());
+    let mirrored = screen.clone();
 
     // The pty master is Send but not Sync, so it cannot live in an async task that awaits. One
     // owning thread holds it, reads from it, and applies commands; the async side only moves bytes.
@@ -376,7 +711,14 @@ async fn session(
     let mut pump = tokio::spawn(async move {
         while let Some(msg) = out_rx.recv().await {
             let frame = match msg {
-                Out::Bytes(bytes) => Message::Binary(bytes.into()),
+                Out::Bytes(bytes) => {
+                    // Everything the window is sent, before it is sent: a second screen sees the
+                    // same terminal, including the lines written when its program exits.
+                    if let Some(screen) = &mirrored {
+                        screen.push(&bytes);
+                    }
+                    Message::Binary(bytes.into())
+                }
                 Out::Title(name) => Message::Text(name.into()),
             };
             if sender.send(frame).await.is_err() {
@@ -404,7 +746,22 @@ async fn session(
                 // browser sends is keystrokes destined for the shell.
                 match t.strip_prefix('\u{0}').and_then(|d| d.split_once(',')) {
                     Some((c, r)) => match (c.parse(), r.parse()) {
-                        (Ok(cols), Ok(rows)) => Cmd::Resize(cols, rows),
+                        (Ok(cols), Ok(rows)) => {
+                            // The window's size is the terminal's: a watcher draws to it.
+                            let mut held = false;
+                            if let Some(screen) = &screen {
+                                screen.change(|recent| {
+                                    recent.desk = (cols, rows);
+                                    held = recent.phone.is_some();
+                                });
+                            }
+                            // A phone has the terminal at its own size: the window's is kept
+                            // for when it leaves, not applied over it.
+                            if held {
+                                continue;
+                            }
+                            Cmd::Resize(cols, rows)
+                        }
                         _ => continue,
                     },
                     None => Cmd::Input(t.as_bytes().to_vec()),
@@ -900,6 +1257,8 @@ mod tests {
             text: text.into(),
             attachments: Vec::new(),
             key: None,
+            raw: None,
+            resize: None,
         })
     }
 
@@ -958,6 +1317,8 @@ mod tests {
             text: String::new(),
             attachments: Vec::new(),
             key: Some("interrupt".into()),
+            raw: None,
+            resize: None,
         });
         assert!(send(stop).await.status().is_success());
         assert_eq!(bytes(&rx), vec![b"\x1b".to_vec()]);
@@ -971,12 +1332,125 @@ mod tests {
             text: String::new(),
             attachments: vec![shot],
             key: None,
+            raw: None,
+            resize: None,
         });
         assert!(send(with).await.status().is_success());
         let typed = String::from_utf8(bytes(&rx)[0].clone()).unwrap();
         // One line, so it is typed rather than pasted.
         assert!(typed.contains(".keel/attachments/1-shot.jpg") && !typed.contains('\n'));
         assert!(!typed.starts_with("\x1b[200~"));
+    }
+
+    /// A second screen that arrives late is sent what the terminal last wrote, then what follows.
+    #[test]
+    fn a_late_watcher_gets_the_screen_then_what_follows() {
+        let screen = Screen::new((110, 34));
+        screen.push(b"hello ");
+        let (first, at) = screen.after(None);
+        assert_eq!(
+            (first.bytes.as_slice(), first.reset, first.size),
+            (&b"hello "[..], false, (110, 34))
+        );
+        screen.push(b"world");
+        let (then, at) = screen.after(Some(at));
+        assert_eq!(then.bytes, b"world");
+        assert!(screen.after(Some(at)).0.bytes.is_empty());
+    }
+
+    /// The mirror is a ring: it never grows past its bound, and a watcher it has passed is told
+    /// to start over rather than being queued for.
+    #[test]
+    fn the_ring_is_bounded_and_a_watcher_left_behind_is_reset() {
+        let screen = Screen::new(DEFAULT_SIZE);
+        screen.push(b"old");
+        let (_, behind) = screen.after(None);
+        screen.push(&vec![b'x'; RING + 100]);
+        {
+            use crate::lock::Locked;
+            assert_eq!(screen.recent.locked().ring.len(), RING);
+        }
+        let (step, _) = screen.after(Some(behind));
+        assert!(step.reset);
+        assert_eq!(
+            step.bytes.len(),
+            CHUNK,
+            "one frame at a time, however far behind"
+        );
+    }
+
+    /// A terminal that goes ends its watchers, after the last of its output and not before.
+    #[test]
+    fn a_closed_terminal_ends_its_watchers() {
+        let (tx, _rx) = std::sync::mpsc::channel();
+        let held = Typist::hold("watched-lane".into(), tx);
+        let screen = held.screen.clone();
+        screen.push(b"bye");
+        drop(held);
+        let (last, at) = screen.after(None);
+        assert_eq!((last.bytes.as_slice(), last.ended), (&b"bye"[..], true));
+        assert!(screen.after(Some(at)).0.ended);
+        use crate::lock::Locked;
+        assert!(!screens().locked().contains_key("watched-lane"));
+    }
+
+    /// A phone watching sizes the terminal to itself; the window's own size is kept and comes
+    /// back when the phone goes, and keystrokes arrive exactly as typed, with no Enter added.
+    #[tokio::test]
+    async fn a_phone_sizes_the_terminal_and_gives_it_back() {
+        let (tx, rx) = std::sync::mpsc::channel();
+        let held = Typist::hold_sized("fitted-lane".into(), tx, (110, 34));
+        let ask = |raw: Option<&str>, resize: Option<Grid>| {
+            axum::Json(Typed {
+                lane: "fitted-lane".into(),
+                text: String::new(),
+                attachments: Vec::new(),
+                key: None,
+                raw: raw.map(str::to_owned),
+                resize,
+            })
+        };
+        let grid = Grid { cols: 47, rows: 40 };
+        assert!(send(ask(None, Some(grid))).await.status().is_success());
+        assert!(matches!(rx.try_recv(), Ok(Cmd::Resize(47, 40))));
+        assert_eq!(held.screen.after(None).0.size, (47, 40));
+        assert!(send(ask(Some("ls\x03"), None)).await.status().is_success());
+        assert!(matches!(rx.try_recv(), Ok(Cmd::Input(b)) if b == b"ls\x03"));
+        assert_eq!(
+            send(ask(None, Some(Grid { cols: 0, rows: 9 })))
+                .await
+                .status(),
+            axum::http::StatusCode::BAD_REQUEST
+        );
+        drop(Unfit(held.screen.clone()));
+        assert!(matches!(rx.try_recv(), Ok(Cmd::Resize(110, 34))));
+        assert_eq!(held.screen.after(None).0.size, (110, 34));
+    }
+
+    /// A key is named, never sent as bytes of the phone's choosing.
+    #[test]
+    fn each_key_is_its_bytes_and_an_unknown_one_is_none() {
+        assert_eq!(key_bytes("interrupt").unwrap(), b"\x1b");
+        assert_eq!(key_bytes("up").unwrap(), b"\x1b[A");
+        assert_eq!(key_bytes("ctrl-c").unwrap(), vec![3]);
+        assert_eq!(key_bytes("tab").unwrap(), b"\t");
+        for unknown in ["ctrl-", "ctrl-C", "ctrl-cc", "f1", ""] {
+            assert!(key_bytes(unknown).is_none(), "{unknown}");
+        }
+    }
+
+    /// Words cannot carry an escape: one could end the paste they are typed in and turn the
+    /// rest into key presses.
+    #[test]
+    fn typed_words_carry_no_escape_or_control_character() {
+        let shot = crate::agent::Attachment {
+            path: ".keel/attachments/1-a\x1b[201~\rb.jpg".into(),
+            name: "a.jpg".into(),
+            mime: None,
+        };
+        let typed = with_files("one\x1b[201~\rtwo\n\tthree\x07", &[shot]);
+        assert!(!typed.contains('\x1b') && !typed.contains('\r') && !typed.contains('\x07'));
+        assert!(typed.contains("one[201~two\n\tthree"));
     }
 
     /// A socket that closes after a newer one took its lane leaves the newer one typeable.

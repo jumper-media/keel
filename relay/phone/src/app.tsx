@@ -214,11 +214,9 @@ function say(words: string, tries = 40) {
   const field = document.querySelector<HTMLTextAreaElement>(".compose textarea");
   if (!field || field.disabled) return void (tries && setTimeout(() => say(words, tries - 1), 250));
   // `!tap <selector>` presses every element matching it instead: a row, Stop, a card's button.
-  if (words.startsWith("!tap ")) {
-    const found = document.querySelectorAll<HTMLElement>(words.slice(5));
-    if (!found.length) return void (tries && setTimeout(() => say(words, tries - 1), 250));
-    return found.forEach((el) => el.click());
-  }
+  // `!tap <selector>` presses what it names instead; `a >> b` presses each in turn, waiting for
+  // it to exist, and a last step of `type:words` types into the terminal's field and sends.
+  if (words.startsWith("!tap ")) return void steps(words.slice(5).split(" >> "));
   const pictured = words.startsWith("!pic ");
   if (pictured) void picture();
   field.value = pictured ? words.slice(5) : words;
@@ -226,10 +224,29 @@ function say(words: string, tries = 40) {
   const press = (left = 60) => {
     const go = document.querySelector<HTMLButtonElement>(".compose .go.send");
     // With a picture, Send waits for its thumbnail: the upload has finished.
-    if (go && !go.disabled && (!pictured || document.querySelector(".pictures img"))) return go.click();
+    if (go && !go.disabled && (!pictured || document.querySelector(".pictures canvas"))) return go.click();
     if (left) setTimeout(() => press(left - 1), 250);
   };
   setTimeout(press, 300);
+}
+
+/** A development build's chained presses; see `say`. */
+function steps(left: string[], tries = 60) {
+  const [step, ...rest] = left;
+  if (!step) return;
+  const again = () => void (tries && setTimeout(() => steps(left, tries - 1), 250));
+  if (step.startsWith("type:")) {
+    // Into the live terminal as a keyboard would: its own hidden field takes the text.
+    const field = document.querySelector<HTMLTextAreaElement>(".xterm-helper-textarea");
+    if (!field) return again();
+    field.focus();
+    document.execCommand("insertText", false, step.slice(5));
+    return void setTimeout(() => steps(rest), 600);
+  }
+  const found = [...document.querySelectorAll<HTMLElement>(step)].filter((el) => !(el as HTMLButtonElement).disabled);
+  if (!found.length) return again();
+  found.forEach((el) => el.click());
+  setTimeout(() => steps(rest), 600);
 }
 
 /** A picture with words an agent can read back, given to the file input as a chosen photo is. */

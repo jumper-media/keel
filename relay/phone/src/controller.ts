@@ -173,6 +173,14 @@ export interface Controller {
   stop(): Promise<void>;
   /** Read further back in the open lane, when its start was left out. */
   earlier(): void;
+  /** Read something of the open lane's project: `path` is the project's own API path. */
+  read<T>(path: string): Promise<T>;
+  /** Follow a stream of the open lane's project until the returned function is called. `ended`
+   *  says the stream closed for good (the computer refused it, or it finished). */
+  watch(path: string, each: (event: { event: string; data: string }) => void, ended: (why?: string) => void): () => void;
+  /** Act on the open lane's terminal: press a named `key`, type `raw` keystrokes as they are,
+   *  or `resize` it to the phone's grid. */
+  term(act: { key: string } | { raw: string } | { resize: { cols: number; rows: number } }): Promise<void>;
   answer(card: Pending, choice: unknown): Promise<void>;
   /** Stop every timer and stream: the page is going away (tests). */
   close(): void;
@@ -197,7 +205,7 @@ export function start(pairing: Pairing | "bad" | undefined, seams: Seams): Contr
   if (!pairing || pairing === "bad") {
     store.set({ pair: { kind: pairing ? "bad" : "none" } });
     const nothing = async () => undefined;
-    return { store, retry() {}, forget() {}, notifyAt: async () => false, refresh: nothing, open() {}, leave() {}, send: async () => false, attach: async () => undefined, stop: nothing, earlier() {}, answer: nothing, close() {} };
+    return { store, retry() {}, forget() {}, notifyAt: async () => false, refresh: nothing, open() {}, leave() {}, send: async () => false, attach: async () => undefined, stop: nothing, earlier() {}, read: async () => undefined as never, watch: () => () => undefined, term: nothing, answer: nothing, close() {} };
   }
   let kept: Pairing = pairing;
   let over = false;
@@ -547,6 +555,30 @@ export function start(pairing: Pairing | "bad" | undefined, seams: Seams): Contr
     attach,
     stop,
     earlier: () => further?.(),
+    read<T>(path: string) {
+      const open = store.get().open;
+      return open ? calls.get<T>(`/p/${open.project}${path}`) : Promise.reject(new Error("No lane is open."));
+    },
+    watch(path, each, ended) {
+      const open = store.get().open;
+      if (!open) return () => undefined;
+      const stream = calls.stream(`/p/${open.project}${path}`);
+      let stopped = false;
+      void (async () => {
+        try {
+          for await (const event of stream.events) if (!stopped) each(event);
+          if (!stopped) ended();
+        } catch (why) {
+          if (!stopped) ended(said(why, "The connection dropped."));
+        }
+      })();
+      return () => ((stopped = true), stream.stop());
+    },
+    async term(act) {
+      const open = store.get().open;
+      if (!open) return;
+      await calls.post(`/p/${open.project}/api/term/send`, { lane: open.lane, ...act }).catch((why) => lane({ failed: said(why, "Couldn’t reach the computer.") }));
+    },
     answer,
     close() {
       over = true;
