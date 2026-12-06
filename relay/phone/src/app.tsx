@@ -12,7 +12,7 @@ import type { Socket } from "./session";
 import { App, deviceName, Replace } from "./shell";
 import { addPluginListener, invoke } from "@tauri-apps/api/core";
 import { useStore } from "./store";
-import { PlanScreen } from "./plan";
+import { PlanScreen, useOnSale } from "./plan";
 import { checkPermissions, Format, openAppSettings, requestPermissions, scan } from "@tauri-apps/plugin-barcode-scanner";
 
 /** Start the controller for `pairing`, telling the app where the computer is first. */
@@ -233,6 +233,7 @@ function useHash(): string {
 
 /** On Home, in the app: where the 4G plan is bought. */
 function PlanRow() {
+  if (!useOnSale()) return null;
   return (
     <div class="notice">
       <span class="tile"><Icon name="globe" size={18} /></span>
