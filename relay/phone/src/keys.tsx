@@ -10,6 +10,7 @@ const KEYS: [label: string, name: string, said: string][] = [
   ["↓", "down", "Down"],
   ["←", "left", "Left"],
   ["→", "right", "Right"],
+  ["⏎", "enter", "Enter"],
   ["^C", "ctrl-c", "Control C"],
 ];
 

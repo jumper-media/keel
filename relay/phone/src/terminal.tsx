@@ -33,9 +33,36 @@ function adoptStyles(host: HTMLElement): () => void {
   const sheet = new CSSStyleSheet();
   document.adoptedStyleSheets = [...document.adoptedStyleSheets, sheet];
   const sync = () => sheet.replaceSync([...host.querySelectorAll("style")].map((el) => el.textContent ?? "").join("\n"));
-  const watcher = new MutationObserver(sync);
-  watcher.observe(host, { childList: true, subtree: true, characterData: true });
+  // A cell in an exact colour carries it as a `style` attribute, which the policy also refuses:
+  // the attribute is there and does nothing. Setting the same text through the element's own
+  // style is allowed, so a highlighted row is highlighted.
+  // What each element's attribute read after it was last applied: setting the style rewrites
+  // the attribute, and that echo must not be taken for the emulator asking again.
+  const applied = new WeakMap<Element, string>();
+  const colour = (el: Element) => {
+    const said = el.getAttribute("style");
+    if (!(el instanceof HTMLElement) || !said || applied.get(el) === said) return;
+    el.style.cssText = said;
+    applied.set(el, el.getAttribute("style") ?? "");
+  };
+  const watcher = new MutationObserver((changes) => {
+    let styles = false;
+    for (const change of changes) {
+      if (change.type === "attributes") colour(change.target as Element);
+      else if (change.type === "childList") {
+        change.addedNodes.forEach((node) => {
+          if (!(node instanceof Element)) return;
+          colour(node);
+          node.querySelectorAll("[style]").forEach(colour);
+        });
+        styles = true;
+      } else styles = true;
+    }
+    if (styles) sync();
+  });
+  watcher.observe(host, { childList: true, subtree: true, characterData: true, attributes: true, attributeFilter: ["style"] });
   sync();
+  host.querySelectorAll("[style]").forEach(colour);
   return () => {
     watcher.disconnect();
     document.adoptedStyleSheets = document.adoptedStyleSheets.filter((s) => s !== sheet);
@@ -73,7 +100,10 @@ export default function TerminalPane({ app, lane, online }: { app: Controller; l
       if (ctrl.current && /^[a-zA-Z]$/.test(data)) {
         arm(false);
         typed += String.fromCharCode(data.toLowerCase().charCodeAt(0) & CTRL_MASK);
-      } else typed += data;
+      }
+      // A phone keyboard's Return arrives as a line feed, which a terminal program reads as
+      // "new line", not "send". It is the Enter key: sent as one.
+      else typed += data.replace(/\r?\n/g, "\r");
       due ??= setTimeout(() => {
         due = undefined;
         const raw = typed;
