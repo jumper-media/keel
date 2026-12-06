@@ -21,11 +21,13 @@ export interface Env extends PushEnv {
   DIALS?: RateLimit;
   /** How many notices one computer may ask for: a turn ends, a card waits; not hundreds a minute. */
   PUSHES?: RateLimit;
-  /** Where accounts live: `https://oyabrowser.com`. */
+  /** Where Oya Browser accounts live: `https://oyabrowser.com`. Asked about keys made before Oya Factory had accounts of its own. */
   OYA_API?: string;
+  /** Where Oya Factory accounts live: `https://oyafactory.com`. Asked about every `oyf_` token. */
+  FACTORY_API?: string;
   /**
    * `off` lets every computer through without asking: for `wrangler dev` alone, passed on its
-   * command line and written in no configuration. Ignored wherever `OYA_API` is set, so no
+   * command line and written in no configuration. Ignored wherever `OYA_API` or `FACTORY_API` is set, so no
    * deployed environment can be switched to free by a variable.
    */
   PLAN_CHECK?: string;
@@ -37,7 +39,11 @@ export interface Env extends PushEnv {
 export type Reason = "signed-out" | "no-plan" | "unchecked";
 export type Entitlement = { ok: true } | { ok: false; reason: Reason };
 
-/** The plans that include 4G. A plan this does not know is not one of them. */
+/** An Oya Factory account's token begins so (`account/src/accounts.ts`, TOKEN_PREFIX). */
+const FACTORY_PREFIX = "oyf_";
+/** What oyafactory.com calls the plan that includes 4G. */
+const FACTORY_PLAN = "4g";
+/** The Oya Browser plans that include 4G. A plan this does not know is not one of them. */
 const PAID = new Set(["developer", "startup"]);
 /** Shorter than the computer's own wait for an answer to its dial. */
 const ASK_MS = 5000;
@@ -47,11 +53,15 @@ const refused = (reason: Reason): Entitlement => ({ ok: false, reason });
 
 /** Whether the account `key` belongs to may be relayed. Never throws, and logs nothing. */
 export async function entitled(key: string | null, env: Env, ask: typeof fetch = fetch): Promise<Entitlement> {
-  if (env.PLAN_CHECK === "off" && !env.OYA_API) return { ok: true };
+  if (env.PLAN_CHECK === "off" && !env.OYA_API && !env.FACTORY_API) return { ok: true };
   if (!key) return refused("signed-out");
-  if (!env.OYA_API) return refused("unchecked");
+  // Whose key it is says which server answers for it: an Oya Factory token is `oyf_…`, and
+  // anything else is an Oya Browser account key from before Oya Factory had accounts.
+  const factory = key.startsWith(FACTORY_PREFIX);
+  const server = factory ? env.FACTORY_API : env.OYA_API;
+  if (!server) return refused("unchecked");
   try {
-    const answer = await ask(`${env.OYA_API}/api/auth/whoami`, {
+    const answer = await ask(`${server}${factory ? "/api/whoami" : "/api/auth/whoami"}`, {
       headers: { authorization: `Bearer ${key}` },
       // Not followed: an answer from anywhere else is not this server's answer.
       redirect: "manual",
@@ -61,7 +71,8 @@ export async function entitled(key: string | null, env: Env, ask: typeof fetch =
     // An outage is not a verdict: saying "no plan" for it would pause a paying person's phones.
     if (!answer.ok) return refused("unchecked");
     const { plan } = (await answer.json()) as { plan?: unknown };
-    return typeof plan === "string" && PAID.has(plan) ? { ok: true } : refused("no-plan");
+    const paid = factory ? plan === FACTORY_PLAN : typeof plan === "string" && PAID.has(plan);
+    return paid ? { ok: true } : refused("no-plan");
   } catch {
     return refused("unchecked");
   }

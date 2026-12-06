@@ -300,7 +300,13 @@ relay (`wss://oya-factory-relay.mk-c73.workers.dev`, `pnpm run deploy:prod` in `
 build without it draws no 4G. `make relay-e2e` runs the real Worker.
 
 **4G is the one paid thing, and the relay is where that is decided** (`relay/src/plan.ts`),
-because a check in an open-source app is a check its reader can delete. The gateway signs in to
+because a check in an open-source app is a check its reader can delete. **Oya Factory now has
+accounts of its own** (`account/`, a Worker on oyafactory.com's `/account`, `/auth` and `/api`,
+GitHub sign-in through the Supabase project oyabrowser.com uses, $25 a month through Stripe):
+a computer connected there holds an `oyf_` token good only for `GET /api/whoami`, and the relay
+sends every `oyf_` token to `FACTORY_API` and anything else to `OYA_API` until the cut-over.
+Checkout stays off (`SELLING`) wherever a payment would not yet buy anything. What follows
+describes the older oyabrowser.com sign-in, which the desktop still uses until it ships the new one. The gateway signs in to
 the person's oyabrowser.com account with the flow Oya Browser uses, unchanged on that server
 (`gateway/account.rs`: a loopback callback, a one-use code, `POST /api/pairing/claim`), keeps
 the account's key in the system keychain and nowhere else, and presents it to the relay in

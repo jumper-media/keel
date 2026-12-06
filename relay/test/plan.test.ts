@@ -23,6 +23,22 @@ it("relays an account on a paid plan, asking its own server with its key", async
   }
 });
 
+it("asks oyafactory.com about an Oya Factory token, and relays only its 4G plan", async () => {
+  const both = { ...env, FACTORY_API: "https://factory.test" } as Env;
+  const { ask, asked } = answering(200, { login: "mo", plan: "4g" });
+  expect(await entitled("oyf_abc", both, ask)).toEqual({ ok: true });
+  expect(asked[0].url).toBe("https://factory.test/api/whoami");
+  expect(asked[0].headers.get("authorization")).toBe("Bearer oyf_abc");
+  expect(await entitled("oyf_abc", both, answering(200, { plan: "none" }).ask)).toEqual({ ok: false, reason: "no-plan" });
+  // An Oya Browser plan name means nothing to an Oya Factory token, and the reverse.
+  expect(await entitled("oyf_abc", both, answering(200, { plan: "developer" }).ask)).toEqual({ ok: false, reason: "no-plan" });
+  expect(await entitled("old-key", both, answering(200, { plan: "4g" }).ask)).toEqual({ ok: false, reason: "no-plan" });
+  // A token oyafactory.com does not know is signed out; one it cannot be asked about is not a verdict.
+  expect(await entitled("oyf_gone", both, answering(401).ask)).toEqual({ ok: false, reason: "signed-out" });
+  expect(await entitled("oyf_abc", both, answering(503).ask)).toEqual({ ok: false, reason: "unchecked" });
+  expect(await entitled("oyf_abc", env, ask)).toEqual({ ok: false, reason: "unchecked" });
+});
+
 it("says no plan for a free account, a plan it does not know, and none at all", async () => {
   for (const plan of ["free", "enterprise-of-tomorrow", null, undefined, 7]) {
     expect(await entitled("k", env, answering(200, { plan }).ask)).toEqual({ ok: false, reason: "no-plan" });
@@ -54,6 +70,8 @@ it("cannot be made a free relay by a variable or a bare deploy", async () => {
   expect(config).not.toMatch(/"PLAN_CHECK"/);
   expect(parsed.vars?.OYA_API).toBeUndefined();
   for (const name of ["dev", "prod"]) expect(parsed.env[name].vars?.OYA_API, name).toBe("https://oyabrowser.com");
+  for (const name of ["dev", "prod"]) expect(parsed.env[name].vars?.FACTORY_API, name).toBe("https://oyafactory.com");
+  expect(parsed.vars?.FACTORY_API).toBeUndefined();
   // And each deployed environment limits how often one address may dial.
   for (const name of ["dev", "prod"]) expect((parsed.env[name] as { ratelimits?: { name: string }[] }).ratelimits?.[0].name, name).toBe("DIALS");
   const off = { PLAN_CHECK: "off" } as Env;
