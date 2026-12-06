@@ -104,8 +104,18 @@ async fn serve(socket: tokio::net::TcpStream, state: Shared) {
     if path.starts_with("/c/") {
         {
             let mut relay = state.lock().unwrap();
-            relay.accounts.push(account);
+            relay.accounts.push(account.clone());
             relay.addresses.push(address);
+        }
+        // As the real relay answers it (`relay/src/plan.ts`): no key is signed out, at once.
+        if account.is_none() {
+            let (mut write, _) = socket.split();
+            let frame = CloseFrame {
+                code: CloseCode::from(REFUSED),
+                reason: "signed-out".into(),
+            };
+            let _ = write.send(Message::Close(Some(frame))).await;
+            return;
         }
         computer(socket, state).await;
     } else {
@@ -1064,9 +1074,10 @@ async fn the_account_key_goes_to_the_relay_in_a_header_and_nowhere_else() {
     assert_eq!(json(&view)["account"]["state"], "signed-in");
 }
 
-/// Nobody signed in: the relay is not asked at all, and the person is told what to do.
+/// Nobody signed in: the relay is dialled once with no key, so the computer's phones can be
+/// told it is signed out, and nothing is relayed; the person is told what to do.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
-async fn with_nobody_signed_in_nothing_is_dialled() {
+async fn with_nobody_signed_in_the_relay_is_told_once_and_nothing_is_relayed() {
     let (state, addr) = relay().await;
     let g = gateway_as("relay", Some(addr), None, NOWHERE);
     let view = json(&app(&g, "GET", "/api/gateway".into(), "").await.1);
@@ -1074,7 +1085,26 @@ async fn with_nobody_signed_in_nothing_is_dialled() {
     let (status, body) = app(&g, "POST", "/api/pair/begin".into(), "").await;
     assert_eq!(status, 503);
     assert!(body.contains("Sign in to Oya"), "{body}");
-    assert_eq!(state.lock().unwrap().accounts.len(), 0, "it dialled");
+    until("the relay was told", || {
+        !state.lock().unwrap().accounts.is_empty()
+    })
+    .await;
+    // Once per start of the reach (asking for a code starts it again), then it waits for a
+    // sign-in: the count settles, and no dial ever carried a key.
+    tokio::time::sleep(Duration::from_millis(500)).await;
+    let settled = state.lock().unwrap().accounts.len();
+    tokio::time::sleep(Duration::from_secs(2)).await;
+    let relay = state.lock().unwrap();
+    assert_eq!(
+        relay.accounts.len(),
+        settled,
+        "kept dialling while signed out"
+    );
+    assert!(
+        relay.accounts.iter().all(Option::is_none),
+        "dialled with a key"
+    );
+    assert_eq!(relay.dials, 0, "relayed with nobody signed in");
 }
 
 /// A stand-in for oyabrowser.com that plays the person too: asked for the sign-in page, it sends

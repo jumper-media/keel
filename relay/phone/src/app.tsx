@@ -4,6 +4,7 @@
 import { AppTile, Icon, Spinner } from "./icons";
 import { render } from "preact";
 import { useEffect, useState } from "preact/hooks";
+import { SPEAKS } from "./connection";
 import { start, type Controller } from "./controller";
 import { load, parseLink, RELAYS, save, type Pairing } from "./link";
 import { nativeFetch, pairWith } from "./native";
@@ -24,7 +25,7 @@ async function begin(pairing: Pairing): Promise<Controller> {
   if (!demo && pairing.direct && pairing.address) await pairWith(pairing.address);
   const relay = pairing.relay ?? RELAYS[0];
   return start(pairing, {
-    dial: (r) => new WebSocket(`wss://${relay}/d/${r}`) as unknown as Socket,
+    dial: (r) => new WebSocket(`wss://${relay}/d/${r}?${SPEAKS}`) as unknown as Socket,
     ask: demo ?? nativeFetch,
     keep: (kept) => save(localStorage, kept),
     deviceName: deviceName(),

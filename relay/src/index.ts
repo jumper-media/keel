@@ -93,6 +93,15 @@ async function push(request: Request, env: Env, id: string): Promise<Response> {
 type Who = { computer: true; until: number; asked: number } | { channel: number };
 
 const MS = 1000;
+/** Where a computer's last refusal is kept, for its phones to be told. */
+const WHY = "why";
+/** A refusal as kept: the word, and when it was last true. */
+type Said = { why: string; at: number };
+const UNCHECKED = "unchecked";
+/** A computer that could not be checked redials every 30 s; its outage is renewed this often. */
+const RENEW_UNCHECKED_MS = 60 * MS;
+/** Past this without a redial, a computer that could not be checked is taken to be offline. */
+const STALE_UNCHECKED_MS = 10 * 60 * MS;
 /** A computer's record after a plan check that passed just now. */
 const checked = (): Who => ({ computer: true, until: Date.now() + protocol.good_for_seconds * MS, asked: Date.now() });
 
@@ -127,6 +136,8 @@ export class Computer extends DurableObject<Env> {
       const secret = request.headers.get("Authorization")?.replace(/^Bearer /, "") ?? "";
       if (!(await owns(secret, id))) return new Response("Not this computer's id.", { status: 403 });
       const plan = await entitled(request.headers.get(ACCOUNT_HEADER), this.env);
+      // Kept for the phones, and only now: after `owns`, so nobody else can write a reason here.
+      await this.say(plan.ok ? undefined : plan.reason);
       if (!plan.ok) return refuse(closes.refused, plan.reason);
       // A computer that reconnects replaces itself; its old phones were talking to the old one.
       for (const old of this.ctx.getWebSockets()) old.close(closes.replaced, "replaced");
@@ -135,7 +146,14 @@ export class Computer extends DurableObject<Env> {
       return new Response(null, { status: 101, webSocket: client });
     }
     const computer = this.current();
-    if (!computer) return refuse(closes.offline, "offline");
+    if (!computer) {
+      // A phone that says it knows the reasons is told the one its computer was last refused
+      // for. Every phone used to hear "offline" for all of them, so a lapsed plan and a
+      // computer that is switched off read the same, and the phone's own words for the first
+      // were never shown. A phone that does not say so hears what it always has.
+      const why = new URL(request.url).searchParams.get("v") === protocol.version ? await this.reason() : undefined;
+      return why ? refuse(closes.refused, why) : refuse(closes.offline, "offline");
+    }
     const phones = this.phones();
     if (phones.length >= protocol.max_phones) return refuse(closes.too_many, "too many phones");
     const channel = this.freeChannel(phones);
@@ -177,7 +195,32 @@ export class Computer extends DurableObject<Env> {
     const plan = await entitled(key, this.env);
     if (plan.ok) return computer.serializeAttachment(checked());
     // Could not be asked: the last good answer stands until it runs out.
-    if (plan.reason !== "unchecked") computer.close(closes.refused, plan.reason);
+    if (plan.reason === "unchecked") return;
+    await this.say(plan.reason);
+    computer.close(closes.refused, plan.reason);
+  }
+
+  /**
+   * Remember why this computer is not relayed, or that it now is: the one thing kept about a
+   * computer, a word from `Reason` and never its key. Written only when it changes, so a
+   * computer redialling every few seconds costs no storage writes.
+   */
+  private async say(why: string | undefined) {
+    const kept = await this.ctx.storage.get<Said>(WHY);
+    // "unchecked" is an outage, so it is only true while the computer keeps dialling: its time
+    // is renewed as it does. The other reasons stay true until something changes them.
+    const fresh = !!kept && kept.why === why && (why !== UNCHECKED || Date.now() - kept.at < RENEW_UNCHECKED_MS);
+    if (fresh || (!kept && !why)) return;
+    if (why) await this.ctx.storage.put(WHY, { why, at: Date.now() } satisfies Said);
+    else await this.ctx.storage.delete(WHY);
+  }
+
+  /** The reason to tell a phone, if it is still true. An outage last seen long ago is not: the
+   *  computer has stopped dialling, and the phone is better told it is offline. */
+  private async reason(): Promise<string | undefined> {
+    const kept = await this.ctx.storage.get<Said>(WHY);
+    if (!kept || (kept.why === UNCHECKED && Date.now() - kept.at > STALE_UNCHECKED_MS)) return undefined;
+    return kept.why;
   }
 
   /** The phones that are really there, for the same reason. */

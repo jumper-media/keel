@@ -4,7 +4,11 @@ import { Broken } from "./seal";
 import { Cut, Session, type Answer, type Ask, type Ended, type Socket } from "./session";
 
 /** Why the connection is not being retried on its own, or only slowly. */
-export type Why = "offline" | "no-plan" | "signed-out" | "too-many" | "impostor";
+export type Why = "offline" | "no-plan" | "signed-out" | "unchecked" | "too-many" | "impostor";
+
+/** What a dial says it understands (`relay/protocol.json`, `version`): the relay tells a phone
+ *  that says this why its computer is not relayed, and tells any other only "offline". */
+export const SPEAKS = "v=2";
 
 export type Status =
   | { kind: "connecting" }
@@ -123,13 +127,16 @@ export class Connection implements Transport {
   }
 
   private after(ended: Ended) {
-    if (ended.code === REFUSED) return this.stop(ended.reason === "signed-out" ? "signed-out" : "no-plan");
-    if (ended.code === TOO_MANY) return this.stop("too-many");
-    if (ended.code === OFFLINE) {
-      this.stop("offline");
+    // The plan could not be checked: an outage, never a verdict, so it is asked after again
+    // like a computer that may only be waking.
+    const waiting: Why | undefined = ended.code === OFFLINE ? "offline" : ended.code === REFUSED && ended.reason === "unchecked" ? "unchecked" : undefined;
+    if (waiting) {
+      this.stop(waiting);
       this.timer = setTimeout(() => this.retry(), OFFLINE_MS);
       return;
     }
+    if (ended.code === REFUSED) return this.stop(ended.reason === "signed-out" ? "signed-out" : "no-plan");
+    if (ended.code === TOO_MANY) return this.stop("too-many");
     const now = this.options.now?.() ?? Date.now();
     this.set({ kind: "reconnecting", since: this.status.kind === "reconnecting" ? this.status.since : now });
     const wait = ended.code === REPLACED ? 0 : this.delay;

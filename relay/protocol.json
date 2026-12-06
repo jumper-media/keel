@@ -6,6 +6,7 @@
     "too_big": 4413,
     "too_many": 4429
   },
+  "version": "2",
   "max_message": 65536,
   "max_phones": 8,
   "id_length": 22,

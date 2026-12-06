@@ -68,6 +68,14 @@ test("an offline computer is said to be offline and asked after slowly", async (
   expect(wires).toHaveLength(2);
 });
 
+test("a plan that could not be checked is an outage: said so, and asked after again", async () => {
+  const { wires, connection, closes } = setup();
+  await closes(4403, "unchecked");
+  expect(connection.status).toEqual({ kind: "stopped", why: "unchecked" });
+  await vi.advanceTimersByTimeAsync(15_000);
+  expect(wires).toHaveLength(2);
+});
+
 test("a refusal says which, and is not retried until the person asks", async () => {
   for (const [code, reason, why] of [[4403, "no-plan", "no-plan"], [4403, "signed-out", "signed-out"], [4429, "too many phones", "too-many"]] as const) {
     const { wires, connection, closes } = setup();

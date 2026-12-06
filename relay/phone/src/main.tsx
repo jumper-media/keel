@@ -3,6 +3,7 @@
 // Tailscale; everything it says through the relay is sealed in this page before the relay
 // carries it. The phone app (`app.tsx`) draws the same screens and reaches the computer its own way.
 import { render } from "preact";
+import { SPEAKS } from "./connection";
 import { start } from "./controller";
 import { choose, load, looksLikeLink, save, type Start } from "./link";
 import type { Socket } from "./session";
@@ -18,7 +19,7 @@ function starting(): Start {
 const scheme = location.protocol === "https:" ? "wss" : "ws";
 const begin = (pairing: Start["pairing"]) =>
   start(pairing, {
-    dial: (r) => new WebSocket(`${scheme}://${location.host}/d/${r}`) as unknown as Socket,
+    dial: (r) => new WebSocket(`${scheme}://${location.host}/d/${r}?${SPEAKS}`) as unknown as Socket,
     ask: (input, init) => fetch(input, init),
     keep: (kept) => save(localStorage, kept),
     deviceName: deviceName(),

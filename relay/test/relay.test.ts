@@ -95,6 +95,33 @@ it("tells a phone its computer is offline, in a close it can read", async () => 
   expect(await next(socket!)).toMatchObject({ code: closes.offline, reason: "offline" });
 });
 
+it("tells a phone that asks why its computer is not relayed, and forgets once it is", async () => {
+  const { secret, id } = await identity();
+  const asks = `/d/${id}?v=${protocol.version}`;
+  // Refused for its plan: a phone that says it knows the reasons hears this one.
+  await next((await dial(`/c/${id}`, secret, "free")).socket!);
+  expect(await next((await dial(asks)).socket!)).toMatchObject({ code: closes.refused, reason: "no-plan" });
+  // A phone that does not say so hears what every phone always has.
+  expect(await next((await dial(`/d/${id}`)).socket!)).toMatchObject({ code: closes.offline, reason: "offline" });
+  // Relayed, then gone: the old reason does not outlive the dial that was accepted.
+  const computer = (await dial(`/c/${id}`, secret)).socket!;
+  computer.close(1000, "bye");
+  await new Promise((resolve) => setTimeout(resolve, 20));
+  expect(await next((await dial(asks)).socket!)).toMatchObject({ code: closes.offline, reason: "offline" });
+});
+
+it("tells a phone a signed-out computer is signed out, from a dial that carried no key", async () => {
+  const { secret, id } = await identity();
+  await next((await dial(`/c/${id}`, secret, "")).socket!);
+  expect(await next((await dial(`/d/${id}?v=${protocol.version}`)).socket!)).toMatchObject({ code: closes.refused, reason: "signed-out" });
+});
+
+it("keeps no reason for a rendezvous whose secret was never shown", async () => {
+  const { id } = await identity();
+  expect((await dial(`/c/${id}`, "ab".repeat(32), "free")).status).toBe(403);
+  expect(await next((await dial(`/d/${id}?v=${protocol.version}`)).socket!)).toMatchObject({ code: closes.offline });
+});
+
 it("replaces a computer that connects again, and drops the phones that knew the old one", async () => {
   const { secret, id } = await identity();
   const first = (await dial(`/c/${id}`, secret)).socket!;

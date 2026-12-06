@@ -323,10 +323,10 @@ async fn connect(
     account: Option<String>,
     tries: u64,
 ) -> Ended {
-    // Nobody signed in: the relay would say so, and there is no reason to ask it.
-    let Some(account) = account else {
-        return Ended::Refused(SIGNED_OUT.to_string());
-    };
+    // Nobody signed in still dials, once (the loop waits for a sign-in after a `signed-out`):
+    // the relay answers it without asking any account server, and keeps the reason for this
+    // computer's phones. Without this dial a phone heard "offline" when the person had signed
+    // out, which sends them to check a computer that is on.
     let address = format!("{}/c/{}", url.trim_end_matches('/'), keys.id);
     let Ok(mut request) = address.into_client_request() else {
         return Ended::Dropped(false);
@@ -335,10 +335,12 @@ async fn connect(
         return Ended::Dropped(false);
     };
     request.headers_mut().insert("authorization", bearer);
-    let Ok(presented) = account.parse() else {
-        return Ended::Refused(SIGNED_OUT.to_string());
-    };
-    request.headers_mut().insert(ACCOUNT_HEADER, presented);
+    if let Some(account) = &account {
+        let Ok(presented) = account.parse() else {
+            return Ended::Refused(SIGNED_OUT.to_string());
+        };
+        request.headers_mut().insert(ACCOUNT_HEADER, presented);
+    }
     let dialled = tokio::time::timeout(DIAL, tokio_tungstenite::connect_async(request)).await;
     let Ok(Ok((socket, _))) = dialled else {
         return Ended::Dropped(false);

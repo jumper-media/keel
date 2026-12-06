@@ -308,7 +308,11 @@ the account's key in the system keychain and nowhere else, and presents it to th
 `/api/auth/whoami` each time and keeps the key nowhere, so a hibernated Durable Object holds
 only how long the last answer is good for. **An outage is `unchecked`, never `no-plan`**: a
 paying person's phones must not be paused because a server did not answer. With nobody signed
-in the gateway does not dial at all. That key is the account's own and can do what the account
+in the gateway dials once each time its reach starts, with no key, and then waits for a sign-in: the relay answers that
+dial without asking any server and keeps the word `signed-out` for the computer's phones, which
+otherwise heard "offline" for a computer that is on. A phone that dials with `?v=2` is told the
+last reason its computer was refused (`relay/protocol.json`, `version`); an `unchecked` older
+than ten minutes is not repeated, because by then the computer has stopped dialling. That key is the account's own and can do what the account
 can; a scoped, short-lived token from oyabrowser.com is the follow-up that would retire it.
 The header's name ends in `key` because Cloudflare's tail and trace events redact a header
 only when its name says it is one. A released gateway dials the relay it was compiled with and

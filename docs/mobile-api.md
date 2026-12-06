@@ -163,10 +163,16 @@ https://<relay>/pair#v=2&r=<rendezvous id>&k=<key fingerprint>&s=<pairing secret
 
 ### Connecting
 
-Open one WebSocket to `wss://<relay>/d/<r>`. A close code says why it ended: `4404` the computer
-is offline, `4403` its account may not use the relay (the reason is `no-plan`, `signed-out`, or
-`unchecked` when the plan could not be asked about just now),
-`4429` too many phones, `4413` a message over 64 KiB, `4409` the computer reconnected.
+Open one WebSocket to `wss://<relay>/d/<r>?v=2`. A close code says why it ended: `4404` the
+computer is offline, `4403` its account may not use the relay (the reason is `no-plan`,
+`signed-out`, or `unchecked` when the plan could not be asked about just now; `unchecked` is an
+outage, so dial again later), `4429` too many phones, `4413` a message over 64 KiB, `4409` the
+computer reconnected.
+
+`v=2` (`protocol.json`, `version`) says the client knows those reasons: with it, a phone whose
+computer was last refused for its plan hears that `4403` and its reason, which the relay keeps
+per computer (a word, never a key) and clears when the computer is next relayed. A dial without
+it hears `4404` for every case, as every phone did before.
 
 All messages are binary. The first exchange is the handshake:
 
