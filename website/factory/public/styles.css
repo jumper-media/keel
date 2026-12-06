@@ -466,6 +466,8 @@ tbody tr:last-child th, tbody tr:last-child td { border-bottom: 0; }
 .open p { max-width: 520px; margin: 28px auto 0; font-size: 19px; color: var(--dim); }
 .open .ctas { margin: 0; }
 .foot { display: flex; align-items: center; justify-content: space-between; gap: 24px; padding: 64px 0 48px; font-size: 14px; }
+.foot-brand { display: grid; justify-items: start; gap: 12px; }
+.foot-brand img { display: block; }
 .foot nav { display: flex; flex-wrap: wrap; gap: 22px; }
 .foot nav a { color: var(--dim); text-decoration: none; }
 .foot nav a:hover { color: var(--text); }

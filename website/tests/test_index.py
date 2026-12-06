@@ -171,6 +171,17 @@ class LandingPageTests(unittest.TestCase):
         self.assertTrue(all(tag == NEXT_HEADING for tag in self.page.headings[1:]))
         self.assertIn((None, "#main"), self.page.links)
 
+    def test_factory_homepage_badge_links_to_the_review_directory(self):
+        """Verify the published badge contract on the Factory site, independently of oya.dev."""
+        source = (PUBLIC.parent / "factory/public/index.html").read_text()
+        footer = source.split("<footer ", 1)[1].split("</footer>", 1)[0]
+        badge = re.search(r'<a\b[^>]*href="https://saascity\.io"[^>]*>(.*?)</a>', footer, re.S)
+        self.assertIsNotNone(badge)
+        image, = Page(badge.group(1)).images
+        self.assertEqual("https://saascity.io/badges/featured-dark.svg", image["src"])
+        self.assertEqual("Featured on SaaSCity", image["alt"])
+        self.assertEqual(("150", "54"), (image["width"], image["height"]))
+
     def test_local_assets_reject_missing_files_and_parent_traversal(self):
         with TemporaryDirectory() as scratch:
             root = Path(scratch) / "public"
