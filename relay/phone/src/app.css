@@ -687,8 +687,11 @@ a.lane-row:active { transform: scale(0.985); background: var(--e2); }
 .term-pane { position: relative; }
 .term-frame { animation: settle 0.16s ease-out; }
 
-/* The 4G plan screen (plan.tsx): the price set apart, the legal links small and quiet. */
-.plan .price { font: var(--title2, 600 1.375rem/1.25 var(--font)); color: var(--text); margin: 6px 0; }
-.plan .legal { font: var(--footnote); color: var(--dim); margin-top: 8px; }
-.plan .legal a { color: var(--dim); }
+/* The 4G plan screen (plan.tsx): the price set apart, the legal links small and quiet. The page
+   is as tall as the screen, so a screen with more to say scrolls inside itself rather than being
+   cut off at the bottom. */
+.pair.plan-screen { min-height: 0; overflow-y: auto; }
+.plan-screen .price { font: var(--title2, 600 1.375rem/1.25 var(--font)); color: var(--text); margin: 6px 0; }
+.plan-screen .legal { font: var(--footnote); color: var(--dim); margin-top: 8px; }
+.plan-screen .legal a { color: var(--dim); }
 .notice a.on { text-decoration: none; display: inline-flex; align-items: center; }

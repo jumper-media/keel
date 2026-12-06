@@ -12,7 +12,7 @@ const PRODUCT = "ai.oya.factory.4g.monthly";
 /** The account last heard from the computer, kept so the plan can be bought while 4G is paused. */
 const KEPT = "oya-factory.plan-account";
 
-type Phase = "idle" | "buying" | "bought" | "untold" | "pending" | "failed" | "restoring" | "restored" | "none-found";
+type Phase = "idle" | "buying" | "bought" | "untold" | "pending" | "failed" | "restoring" | "restored" | "none-found" | "demo";
 
 const SAID: Partial<Record<Phase, string>> = {
   bought: "Bought. 4G turns on within a few minutes.",
@@ -22,6 +22,7 @@ const SAID: Partial<Record<Phase, string>> = {
   restoring: "Looking for a purchase…",
   restored: "Restored. 4G turns on within a few minutes.",
   "none-found": "No purchase found on this Apple ID.",
+  demo: "This is the demo, so nothing is bought. Pair your computer to subscribe.",
 };
 
 function kept(): PlanInfo | undefined {
@@ -33,12 +34,13 @@ function kept(): PlanInfo | undefined {
 }
 
 /** The account to buy for: what the computer says now, else what it said last. */
-function usePlanInfo(app: Controller): PlanInfo | undefined {
-  const [info, setInfo] = useState(kept);
+function usePlanInfo(app: Controller, demo: boolean): PlanInfo | undefined {
+  const [info, setInfo] = useState(() => (demo ? undefined : kept()));
   useEffect(() => {
     void app.plan().then((now) => {
       if (!now) return;
-      localStorage.setItem(KEPT, JSON.stringify(now));
+      // The demo's sample account is never kept for a real computer's plan screen.
+      if (!demo) localStorage.setItem(KEPT, JSON.stringify(now));
       setInfo(now);
     });
   }, [app]);
@@ -46,21 +48,27 @@ function usePlanInfo(app: Controller): PlanInfo | undefined {
 }
 
 /** The price as the App Store gives it for this phone's country; nothing while it is asked. */
-function usePrice(): string | undefined | null {
+function usePrice(demo: boolean): string | undefined | null {
   const [price, setPrice] = useState<string | null>();
   useEffect(() => {
+    if (demo) return;
     invoke<{ price: string }>("plugin:oya|product", { id: PRODUCT }).then((p) => setPrice(p.price), () => setPrice(null));
-  }, []);
+  }, [demo]);
   return price;
 }
 
-export function PlanScreen({ app, name, close }: { app: Controller; name: string; close(): void }) {
-  const info = usePlanInfo(app);
-  const price = usePrice();
+/** What the demo shows for the price: it has no App Store to ask, and buys nothing. */
+const DEMO_PRICE = "$24.99";
+
+export function PlanScreen({ app, name, close, demo = false }: { app: Controller; name: string; close(): void; demo?: boolean }) {
+  const info = usePlanInfo(app, demo);
+  const asked = usePrice(demo);
+  const price = demo ? DEMO_PRICE : asked;
   const [phase, setPhase] = useState<Phase>("idle");
   const busy = phase === "buying" || phase === "restoring";
   const buy = async () => {
     if (!info) return;
+    if (demo) return setPhase("demo");
     setPhase("buying");
     const done: { state: string; recorded?: boolean } = await invoke<{ state: string; recorded?: boolean }>("plugin:oya|purchase", { id: PRODUCT, account: info.apple_account }).catch(() => ({ state: "failed" }));
     setPhase(done.state === "bought" ? (done.recorded ? "bought" : "untold") : done.state === "cancelled" ? "idle" : done.state === "pending" ? "pending" : "failed");
@@ -72,7 +80,7 @@ export function PlanScreen({ app, name, close }: { app: Controller; name: string
   };
   const on = info?.plan === "4g" || phase === "bought" || phase === "restored";
   return (
-    <main class="pair plan">
+    <main class="pair plan-screen">
       <AppTile />
       <div class="pair-body">
         <h1 tabIndex={-1}>4G plan</h1>

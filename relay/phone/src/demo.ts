@@ -116,6 +116,8 @@ export const demoFetch: typeof fetch = async (input, init = {}) => {
   const id = url.searchParams.get("lane") ?? "";
   const body = typeof init.body === "string" ? (JSON.parse(init.body) as Record<string, string>) : init.body ? (JSON.parse(new TextDecoder().decode(init.body as Uint8Array)) as Record<string, string>) : {};
   if (path === "/api/projects") return json(PROJECTS);
+  // The plan screen's account: a sample one, so the screen can be seen without a computer.
+  if (path === "/api/account/plan") return json({ login: "you", plan: "none", apple: false, apple_account: "00000000-0000-4000-8000-000000000000" });
   if (path === "/api/lanes") return json((LANES[project] ?? []).map((l) => ({ ...l, running: journal(l.id).running })));
   if (path === "/api/approve/open") return json(waiting.filter((card) => !id || (card as { lane: string }).lane === id));
   if (path === "/api/approve/answer") {

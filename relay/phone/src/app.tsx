@@ -288,8 +288,9 @@ function AppRoot() {
       });
     }).catch(() => undefined);
   }
-  if (app && hash === "#plan") return <PlanScreen app={app} name={kept?.name ?? "your computer"} close={() => history.back()} />;
-  if (app) return <App app={app} homeNotice={isDemo(kept) || demoing ? <LeaveDemo /> : <><PlanRow /><Notifications app={app} /></>} />;
+  const inDemo = isDemo(kept) || demoing;
+  if (app && hash === "#plan") return <PlanScreen app={app} name={inDemo ? "your computer" : (kept?.name ?? "your computer")} demo={inDemo} close={() => history.back()} />;
+  if (app) return <App app={app} homeNotice={inDemo ? <><PlanRow /><LeaveDemo /></> : <><PlanRow /><Notifications app={app} /></>} />;
   return starting ? <Connecting /> : <Unpaired use={use} said={failed ? "failed" : "start"} />;
 }
 
@@ -303,12 +304,13 @@ let underTest = false;
  *  begin `!pic ` first put a drawn picture through the lane's own file input, and `!tap` presses
  *  what a selector names. */
 function say(words: string, tries = 40) {
+  // Taps need no lane open, so a screen can be photographed with no keyboard ever raised.
+  if (words.startsWith("!tap ")) return void steps(words.slice(5).split(" >> "));
   const field = document.querySelector<HTMLTextAreaElement>(".compose textarea");
   if (!field || field.disabled) return void (tries && setTimeout(() => say(words, tries - 1), 250));
   // `!tap <selector>` presses every element matching it instead: a row, Stop, a card's button.
   // `!tap <selector>` presses what it names instead; `a >> b` presses each in turn, waiting for
   // it to exist, and a last step of `type:words` types into the terminal's field and sends.
-  if (words.startsWith("!tap ")) return void steps(words.slice(5).split(" >> "));
   const pictured = words.startsWith("!pic ");
   if (pictured) void picture();
   field.value = pictured ? words.slice(5) : words;
