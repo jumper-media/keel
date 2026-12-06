@@ -1,0 +1,36 @@
+{
+  // Oya Factory accounts: GitHub sign-in, connected computers, and the 4G plan (Stripe on the
+  // web, the App Store on the phone). The static site at oyafactory.com stays on Pages; this
+  // Worker takes /account, /auth and /api on the same origin, so its cookie is that origin's.
+  // Dev and prod never share a stateful binding: each has its own D1, GitHub app and Stripe mode.
+  // Deploying is a person's decision: `pnpm run deploy:dev` / `deploy:prod`.
+  "$schema": "node_modules/wrangler/config-schema.json",
+  "name": "oya-factory-account-local",
+  "main": "src/index.ts",
+  "compatibility_date": "2025-09-01",
+  // No invocation log: a request to /api/whoami carries a computer's key in a header.
+  "observability": { "enabled": true, "logs": { "invocation_logs": false } },
+  "vars": { "ORIGIN": "https://oyafactory.test" },
+  "d1_databases": [{ "binding": "DB", "database_name": "oya-factory-account-local", "database_id": "local", "migrations_dir": "migrations" }],
+  "env": {
+    "dev": {
+      "name": "oya-factory-account-dev",
+      "workers_dev": true,
+      "vars": { "ORIGIN": "https://oya-factory-account-dev.mk-c73.workers.dev" },
+      "d1_databases": [{ "binding": "DB", "database_name": "oya-factory-account-dev", "database_id": "SET-ON-FIRST-DEPLOY", "migrations_dir": "migrations" }],
+      "ratelimits": [{ "name": "CLAIMS", "namespace_id": "7788001", "simple": { "limit": 20, "period": 60 } }, { "name": "ACTIONS", "namespace_id": "7788011", "simple": { "limit": 30, "period": 60 } }]
+    },
+    "prod": {
+      "name": "oya-factory-account",
+      "workers_dev": false,
+      "routes": [
+        { "pattern": "oyafactory.com/account*", "zone_name": "oyafactory.com" },
+        { "pattern": "oyafactory.com/auth/*", "zone_name": "oyafactory.com" },
+        { "pattern": "oyafactory.com/api/*", "zone_name": "oyafactory.com" }
+      ],
+      "vars": { "ORIGIN": "https://oyafactory.com" },
+      "d1_databases": [{ "binding": "DB", "database_name": "oya-factory-account", "database_id": "SET-ON-FIRST-DEPLOY", "migrations_dir": "migrations" }],
+      "ratelimits": [{ "name": "CLAIMS", "namespace_id": "7788002", "simple": { "limit": 20, "period": 60 } }, { "name": "ACTIONS", "namespace_id": "7788012", "simple": { "limit": 30, "period": 60 } }]
+    }
+  }
+}

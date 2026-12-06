@@ -11,7 +11,7 @@ help:
 build:
 	cargo build
 
-check: website-test packaging-test fmt lint test desktop-test relay-test
+check: website-test packaging-test fmt lint test desktop-test relay-test account-test
 
 # The landing page is buildless; validate its public contracts without installing dependencies.
 website-test:
@@ -30,7 +30,7 @@ lint:
 test:
 	cargo test
 
-.PHONY: desktop-test dev relay-test relay-e2e
+.PHONY: desktop-test dev relay-test relay-e2e account-test
 
 # The cross-platform app (desktop/, Tauri). Type-checked, its reducer tested, and bundled — the
 # bundle is what the 400 KB budget is measured on. Installs its own dependencies the first time.
@@ -41,6 +41,11 @@ desktop-test:
 # The relay Worker ("4G"): its types, and its tests inside workerd with a real Durable Object.
 relay-test:
 	cd relay && pnpm install --frozen-lockfile --silent && pnpm check && pnpm test
+
+# Oya Factory accounts (account/, a Worker on oyafactory.com): its routes against a local D1 with
+# the real migrations, and stand-ins for GitHub and Stripe.
+account-test:
+	cd account && pnpm install --frozen-lockfile --silent && pnpm check && pnpm test
 
 # The real Worker and the real gateway together, outside the gate: it starts `wrangler dev`.
 RELAY_E2E_PORT ?= 8799

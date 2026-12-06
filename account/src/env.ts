@@ -1,0 +1,28 @@
+// What the account service is given: its database, its secrets and its own address. One place,
+// so a missing secret is a type error here rather than an `undefined` three files away.
+
+export interface Env {
+  DB: D1Database;
+  /** Where this service is reached: `https://oyafactory.com`. Every link and return path is built on it. */
+  ORIGIN: string;
+  /** Signs the session cookie. */
+  SESSION_SECRET: string;
+  /** The GitHub OAuth app this environment signs in with (one per environment). */
+  GITHUB_CLIENT_ID: string;
+  GITHUB_CLIENT_SECRET: string;
+  STRIPE_SECRET_KEY?: string;
+  STRIPE_WEBHOOK_SECRET?: string;
+  /** The $25 a month price. */
+  STRIPE_PRICE?: string;
+  /** The Customer Portal configuration to open, when one other than the account's default is set. */
+  STRIPE_PORTAL_CONFIGURATION?: string;
+  /** How many code claims one address may make: a code is 256 bits, but guessing is still asking. */
+  CLAIMS?: RateLimit;
+  /** How many changes one signed-in account may make: each can cost a database write or a call to Stripe. */
+  ACTIONS?: RateLimit;
+}
+
+/** How long anything this service asks of another may take. */
+export const ASK_MS = 10_000;
+export const MS = 1000;
+export const DAY_MS = 86_400 * MS;
