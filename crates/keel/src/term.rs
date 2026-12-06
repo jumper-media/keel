@@ -218,6 +218,10 @@ const CHUNK: usize = 24 * 1024;
 /// How often a watcher is sent what was written: a TUI repaints many times a second, and a
 /// phone on a mobile network should be sent the result rather than every step of it.
 const COALESCE: std::time::Duration = std::time::Duration::from_millis(50);
+/// How long a watcher that was up to date waits after the terminal writes again: long enough
+/// to take a keystroke's echo whole, short enough that typing does not feel late. The 50 ms
+/// above was paid on every key, and a person typing felt each one.
+const ECHO: std::time::Duration = std::time::Duration::from_millis(4);
 
 /// What a lane's terminal has written lately, for a second screen to watch.
 ///
@@ -514,8 +518,13 @@ pub async fn watch(axum::extract::Query(q): axum::extract::Query<Watched>) -> Re
                     woke = changed.changed() => if woke.is_err() { return },
                     () = tx.closed() => return,
                 }
+                // Quiet until now: this is a keystroke's echo or the start of a reply. Sent
+                // almost at once.
+                tokio::time::sleep(ECHO).await;
+            } else {
+                // Output is streaming: paced, so a repaint storm is sent as its result.
+                tokio::time::sleep(COALESCE).await;
             }
-            tokio::time::sleep(COALESCE).await;
         }
     });
     Sse::new(tokio_stream::wrappers::ReceiverStream::new(rx))

@@ -30,7 +30,9 @@
 }
 
 * { box-sizing: border-box; }
-html, body, #app { height: 100%; margin: 0; }
+/* As tall as what is visible: with the keyboard up that is the part above it (`shell.tsx`
+   keeps `--tall`), so the field or the terminal sits on the keyboard and nothing is panned away. */
+html, body, #app { height: var(--tall, 100%); margin: 0; }
 body {
   background: var(--bg);
   color: var(--text);
@@ -424,10 +426,11 @@ button.row:active { background: var(--fill); }
 .term-frame { flex: 1; min-height: 0; overflow: hidden; background: black; padding: 0 2px; }
 .term-frame.dimmed { opacity: 0.5; }
 .term-frame .xterm { height: 100%; }
-.term-keys { padding-top: 6px; }
+/* The key row: only above the keyboard, so the terminal has the whole screen otherwise. */
+.term-keys { flex: none; padding: 6px 8px; background: color-mix(in srgb, var(--surface) 92%, transparent); box-shadow: 0 -0.5px 0 var(--separator); }
 .keybar { display: flex; gap: 6px; overflow-x: auto; padding: 0 2px; scrollbar-width: none; }
 .keybar::-webkit-scrollbar { display: none; }
-.key { flex: none; min-width: 44px; min-height: 40px; padding: 0 10px; border-radius: 10px; background: var(--fill); color: var(--text); font: 0.8125rem/1 var(--mono); position: relative; }
+.key { flex: none; min-width: 44px; min-height: 36px; padding: 0 10px; border-radius: 10px; background: var(--fill); color: var(--text); font: 0.8125rem/1 var(--mono); position: relative; }
 .key::after { content: ""; position: absolute; inset: -2px 0; }
 .key[aria-pressed="true"] { background: var(--text); color: var(--bg); }
 .key:disabled { opacity: 0.4; }

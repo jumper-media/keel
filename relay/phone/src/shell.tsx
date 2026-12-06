@@ -75,6 +75,24 @@ export function App({ app, homeNotice }: { app: Controller; homeNotice?: Compone
       document.removeEventListener("visibilitychange", woke);
     };
   }, [paired]);
+  // The page is kept as tall as what the keyboard leaves visible. Left at the screen's height,
+  // the keyboard covered the bottom of it (the field, the terminal's last rows) and the phone
+  // panned the whole page up to show the caret, taking the header with it.
+  useEffect(() => {
+    const view = window.visualViewport;
+    if (!view) return;
+    const fit = () => {
+      document.documentElement.style.setProperty("--tall", `${Math.round(view.height)}px`);
+      window.scrollTo(0, 0);
+    };
+    fit();
+    view.addEventListener("resize", fit);
+    view.addEventListener("scroll", fit);
+    return () => {
+      view.removeEventListener("resize", fit);
+      view.removeEventListener("scroll", fit);
+    };
+  }, []);
   // After a screen changes, focus goes to its heading so a screen reader says where it is.
   useEffect(() => document.querySelector<HTMLElement>("h1")?.focus(), [paired, state.open?.lane]);
   if (!paired) return <PairScreen state={state} app={app} />;

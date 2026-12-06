@@ -10,13 +10,13 @@ import { Keys } from "./keys";
 const FONT_PX = 13;
 /** Lines kept above the screen. */
 const SCROLLBACK = 2000;
-/** Keystrokes are sent together this often: one request for a burst of typing, not one a key. */
-const TYPE_MS = 30;
 /** A changing size (the keyboard sliding up, a rotation) is sent once it has settled. */
 const SETTLE_MS = 150;
 /** Never asked for: a terminal too small to draw a prompt in. */
 const FEWEST = { cols: 20, rows: 6 };
 const CTRL_MASK = 0x1f;
+/** The least a keyboard takes of the screen's height, in CSS pixels: less is a toolbar. */
+const KEYBOARD_PX = 120;
 
 /** Bytes from base64, as the computer sends terminal output. */
 function bytes(base64: string): Uint8Array {
@@ -45,18 +45,24 @@ function adoptStyles(host: HTMLElement): () => void {
     el.style.cssText = said;
     applied.set(el, el.getAttribute("style") ?? "");
   };
+  // The sheet is rebuilt only when one of the emulator's `<style>` elements changed. Rebuilt
+  // on every change to the screen, as it was, it was most of what made the terminal stutter.
+  const isStyle = (node: Node | null) => node instanceof Element && node.tagName === "STYLE";
   const watcher = new MutationObserver((changes) => {
     let styles = false;
     for (const change of changes) {
       if (change.type === "attributes") colour(change.target as Element);
-      else if (change.type === "childList") {
+      else if (change.type === "characterData") styles ||= isStyle(change.target.parentNode);
+      else {
+        styles ||= isStyle(change.target);
         change.addedNodes.forEach((node) => {
           if (!(node instanceof Element)) return;
-          colour(node);
-          node.querySelectorAll("[style]").forEach(colour);
+          styles ||= isStyle(node);
+          if (node.hasAttribute("style")) colour(node);
+          // A row arrives with its cells: only those that carry a colour of their own.
+          if (node.firstElementChild) node.querySelectorAll("[style]").forEach(colour);
         });
-        styles = true;
-      } else styles = true;
+      }
     }
     if (styles) sync();
   });
@@ -85,6 +91,7 @@ export default function TerminalPane({ app, lane, online }: { app: Controller; l
   const [state, setState] = useState<"opening" | "live" | "ended" | "closed">("opening");
   const [why, setWhy] = useState("");
   const [again, setAgain] = useState(0);
+  const [keyboard, setKeyboard] = useState(false);
   const arm = (on: boolean) => ((ctrl.current = on), setHeld(on));
   useEffect(() => {
     const xterm = new Xterm({ fontSize: FONT_PX, fontFamily: "ui-monospace, SFMono-Regular, Menlo, monospace", scrollback: SCROLLBACK, cursorBlink: true, theme: { background: "#000000", foreground: "#ededea", cursor: "#cdee1f" } });
@@ -94,8 +101,19 @@ export default function TerminalPane({ app, lane, online }: { app: Controller; l
     setState("opening");
     // What the keyboard types goes to the terminal as it is, a burst at a time. With Ctrl held,
     // the next letter is that control key.
+    // A key is sent the moment it is typed. While that request is on its way, what is typed
+    // next gathers and goes as one request after it: never held back, and never out of order.
     let typed = "";
-    let due: ReturnType<typeof setTimeout> | undefined;
+    let sending = false;
+    const flush = async () => {
+      if (sending || !typed) return;
+      sending = true;
+      const raw = typed;
+      typed = "";
+      await app.term({ raw });
+      sending = false;
+      void flush();
+    };
     const typing = xterm.onData((data) => {
       if (ctrl.current && /^[a-zA-Z]$/.test(data)) {
         arm(false);
@@ -104,13 +122,19 @@ export default function TerminalPane({ app, lane, online }: { app: Controller; l
       // A phone keyboard's Return arrives as a line feed, which a terminal program reads as
       // "new line", not "send". It is the Enter key: sent as one.
       else typed += data.replace(/\r?\n/g, "\r");
-      due ??= setTimeout(() => {
-        due = undefined;
-        const raw = typed;
-        typed = "";
-        void app.term({ raw });
-      }, TYPE_MS);
+      void flush();
     });
+    // The key row belongs to the keyboard: there while the terminal has it, gone otherwise.
+    const field = xterm.textarea;
+    const focused = () => setKeyboard(true);
+    const blurred = () => setKeyboard(false);
+    field?.addEventListener("focus", focused);
+    field?.addEventListener("blur", blurred);
+    // And by what the keyboard does to the screen: a focus the phone did not report still
+    // shows as the visible part getting shorter, and the row must not be lost to that.
+    const view = window.visualViewport;
+    const covered = () => view && setKeyboard((now) => now || window.innerHeight - view.height > KEYBOARD_PX || document.activeElement === field);
+    view?.addEventListener("resize", covered);
     // The terminal is sized to this screen, and again whenever the room changes.
     let asked = "";
     let settle: ReturnType<typeof setTimeout> | undefined;
@@ -144,8 +168,10 @@ export default function TerminalPane({ app, lane, online }: { app: Controller; l
     );
     return () => {
       stop();
-      clearTimeout(due);
       clearTimeout(settle);
+      view?.removeEventListener("resize", covered);
+      field?.removeEventListener("focus", focused);
+      field?.removeEventListener("blur", blurred);
       sized?.disconnect();
       typing.dispose();
       unadopt();
@@ -162,9 +188,11 @@ export default function TerminalPane({ app, lane, online }: { app: Controller; l
         </div>
       )}
       <div class={`term-frame${live ? "" : " dimmed"}`} ref={frame} onClick={() => term.current?.focus()} />
-      <footer class="composer term-keys">
-        <Keys app={app} disabled={!live} ctrl={held} setCtrl={arm} keyboard={() => term.current?.focus()} />
-      </footer>
+      {keyboard && (
+        <footer class="term-keys">
+          <Keys app={app} disabled={!live} ctrl={held} setCtrl={arm} />
+        </footer>
+      )}
     </div>
   );
 }
