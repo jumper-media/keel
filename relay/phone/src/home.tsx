@@ -83,6 +83,13 @@ function ProjectGroup({ project, only }: { project: Project; only: boolean }) {
   );
 }
 
+/** The most pressing state among a project's lanes: what puts it above the others. */
+const urgency = (project: Project) => Math.min(ORDER.idle, ...project.lanes.map((lane) => ORDER[laneState(project, lane)]));
+
+/** Projects with a lane that needs the person first, then those with one working, then the
+ *  rest, each group in the computer's order: what is live is never below the fold. */
+export const ranked = (projects: Project[]) => [...projects].sort((a, b) => urgency(a) - urgency(b));
+
 /** How many lanes are in each state, over every project. */
 function counts(projects: Project[]): Record<LaneState, number> {
   const count: Record<LaneState, number> = { needs: 0, working: 0, idle: 0 };
@@ -144,7 +151,7 @@ export function HomeScreen({ state, top, notice, retry }: { state: State; top?: 
           </div>
         )}
         {only && waiting === 0 && <p class="dim pad">Nothing is waiting on you.</p>}
-        {projects?.map((project) => <ProjectGroup key={project.id} project={project} only={only} />)}
+        {projects && ranked(projects).map((project) => <ProjectGroup key={project.id} project={project} only={only} />)}
         {!only && notice}
         {!only && <p class="foot">{NOT_YET}</p>}
       </div>

@@ -69,11 +69,12 @@ export function AppTile() {
 }
 
 /** The mark of what drives a lane, drawn from what the computer sent: this page knows no mark
- *  of its own. A tile with nothing in it when the computer sent none. */
+ *  of its own. A plain glyph when the computer sent none. */
 export function Mark({ mark, size = 18 }: { mark?: { box: string; d: string }; size?: number }) {
   return (
     <span class="mark" aria-hidden="true">
-      {mark && <svg width={size} height={size} viewBox={mark.box} fill="currentColor" fill-rule="evenodd"><path d={mark.d} /></svg>}
+      {/* A computer on an older version sends no mark: a plain glyph, never an empty box. */}
+      {mark ? <svg width={size} height={size} viewBox={mark.box} fill="currentColor" fill-rule="evenodd"><path d={mark.d} /></svg> : <Icon name="sparkle" size={size} />}
     </span>
   );
 }

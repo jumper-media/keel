@@ -117,6 +117,14 @@ test("the line under the title adds what the title did not say, and never repeat
   expect(summary([quiet])).toBe("");
 });
 
+test("a project with a lane that needs the person or is working is listed above the quiet ones", async () => {
+  const { ranked } = await import("../src/home");
+  const lane = (id: string, running: boolean) => ({ id, title: id, agent: "", interface: "chat", known: true, isolated: false, elsewhere: false, running });
+  const project = (id: string, running: boolean, needs: string[] = []) => ({ id, name: id, lanes: [lane("a", false), lane("b", running)], needs });
+  const order = ranked([project("quiet", false), project("busy", true), project("still", false), project("asks", false, ["a"])]).map((p) => p.id);
+  expect(order).toEqual(["asks", "busy", "quiet", "still"]);
+});
+
 test("a terminal's emoji-drawn symbols become their plain forms, one for one", async () => {
   const { plain } = await import("../src/glyphs");
   expect(plain("\u23FA I read all four files")).toBe("\u25CF I read all four files");
