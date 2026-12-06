@@ -79,6 +79,7 @@ function plan(rows: Entitlement[], paid: number | undefined, now = Date.now()): 
     if (paid) return { pill: "Starting", tone: "warn", line: "Payment received. This is taking longer than usual. Reload in a minute.", action: '<a class="btn" href="/account">Reload</a>' };
     return { pill: "Not subscribed", tone: "", line: "No 4G plan.", action: post("/api/checkout", "Subscribe", "primary"), pitch: true };
   }
+  if (best.source === "grant") return { pill: "Active", tone: "on", line: "4G plan, complimentary from Oya.", action: "" };
   if (best.source === "apple") {
     const ends = best.status === "canceling" ? `It ends ${day(best.paid_until)}.` : `Renews ${day(best.paid_until)}.`;
     return { pill: best.status === "canceling" ? `Ends ${day(best.paid_until)}` : "Active", tone: best.status === "canceling" ? "warn" : "on", line: `4G plan, bought in the iPhone app. ${ends}`, action: '<p class="note">Manage it in iPhone Settings › your name › Subscriptions.</p>' };

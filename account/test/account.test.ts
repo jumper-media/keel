@@ -212,6 +212,20 @@ describe("two subscriptions", () => {
   });
 });
 
+describe("a plan Oya gives", () => {
+  it("turns 4G on, says it is complimentary, and offers nothing to buy or manage", async () => {
+    const session = await signIn(404, "p");
+    const { token } = await connect(session);
+    const account = await accountOf(404);
+    await env.DB.prepare("INSERT INTO entitlements (source, ref, account_id, status, paid_until) VALUES ('grant', 'owner', ?, 'active', ?)").bind(account, Date.now() + 86_400_000).run();
+    expect(((await (await whoami(token)).json()) as { plan: string }).plan).toBe("4g");
+    const page = await (await go("/account", { headers: { cookie: session } })).text();
+    expect(page).toContain("complimentary from Oya");
+    expect(page).not.toContain("/api/checkout");
+    expect(page).not.toContain("/api/portal");
+  });
+});
+
 describe("back from Checkout", () => {
   it("asks Stripe directly, so a person who just paid sees the plan whatever order the events came in", async () => {
     const session = await signIn(403, "n");

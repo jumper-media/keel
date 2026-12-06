@@ -12,7 +12,8 @@ export interface Account {
 }
 
 export interface Entitlement {
-  source: "stripe" | "apple";
+  /** Who granted it: a seller, or Oya itself (`grant`, a plan given rather than bought). */
+  source: "stripe" | "apple" | "grant";
   ref: string;
   account_id: string;
   /** `active`, `canceling` (paid, ends at `paid_until`), `past_due`, `ended` or `incomplete`. */
