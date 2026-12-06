@@ -41,10 +41,27 @@ function placeholder(state: ReturnType<typeof laneState>, online: boolean): stri
   return state === "needs" ? "Answer the card above" : "Message";
 }
 
-/** The round button: Send. Stop lives in the lane's header, where it does not move. */
-function Go({ ready, open, online, send }: { ready: boolean; open: Open; online: boolean; send(): void }) {
+/** The round button: Send when there is something to send, and Stop while a turn runs and there
+ *  is not. With words and a turn running, Send queues them for when it ends. */
+function Go({ ready, running, open, online, send, stop }: { ready: boolean; running: boolean; open: Open; online: boolean; send(): void; stop(): void }) {
   if (open.sending) return <button class="go send" disabled aria-label="Sending"><Spinner size={18} /></button>;
-  return <button class="go send" aria-label="Send" disabled={!online || !ready} onClick={send}><Icon name="up" size={18} /></button>;
+  if (running && !ready) return <button class="go stop" aria-label="Stop" disabled={!online} onClick={stop}><Icon name="stop" size={18} /></button>;
+  return <button class="go send" aria-label={running ? "Send when this turn ends" : "Send"} disabled={!online || !ready} onClick={send}><Icon name="up" size={18} /></button>;
+}
+
+/** The messages waiting for the running turn to end, each removable until it goes. */
+function Waiting({ open, app }: { open: Open; app: Controller }) {
+  if (!open.queued.length) return null;
+  return (
+    <ul class="queued" aria-label="Queued messages">
+      {open.queued.map((message, i) => (
+        <li key={message.id}>
+          <span class="queued-text"><b>{i === 0 ? "Next" : "Then"}</b>{message.text || (message.attachments.length === 1 ? "Picture" : "Pictures")}</span>
+          <button aria-label="Remove from the queue" onClick={() => app.unqueue(message.id)}><Icon name="close" size={12} /></button>
+        </li>
+      ))}
+    </ul>
+  );
 }
 
 /** A picture waiting to go with the next message: what the computer holds, and a preview of it. */
@@ -123,6 +140,7 @@ function Composer({ open, app, online }: { open: Open; app: Controller; online: 
       {refused && <p class="failure" role="alert">{refused}</p>}
       {open.view.error && !open.view.running && <p class="failure" role="alert">{open.view.error}</p>}
       <p class="sr" role="status">{open.sending ? "Sending…" : ""}</p>
+      <Waiting open={open} app={app} />
       <Pictures pictures={pictures} adding={adding} remove={(path) => setPictures((now) => now.filter((p) => p.path !== path))} />
       <div class="compose-row">
         <button class="attach" aria-label="Attach a picture" disabled={!online || adding || open.sending} onClick={() => picker.current?.click()}><Icon name="photo" size={22} /></button>
@@ -137,7 +155,7 @@ function Composer({ open, app, online }: { open: Open; app: Controller; online: 
             disabled={!online || open.sending}
             onInput={(e) => write((e.target as HTMLTextAreaElement).value)}
           />
-          <Go ready={ready} open={open} online={online} send={() => void send()} />
+          <Go ready={ready} running={open.view.running} open={open} online={online} send={() => void send()} stop={() => void app.stop()} />
         </div>
       </div>
     </footer>
@@ -268,8 +286,6 @@ export function LaneScreen({ state, app, stopped }: { state: State; app: Control
             <p>{away ? <button class="link" onClick={app.retry}>Try now</button> : where}</p>
           </div>
           <p class={`status-word ${away ? "needs" : now}`} role="status">{away ? "Reconnecting…" : STATE_WORD[now]}</p>
-          {/* Always in the same place while a turn runs, on every lane: not a mode of Send. */}
-          {open.view.running && !watched && <button class="bar-stop" aria-label="Stop" disabled={away} onClick={() => void app.stop()}><Icon name="stop" size={16} /></button>}
         </div>
         <Tabs tabs={tabs} tab={tab} choose={setTab} />
       </header>

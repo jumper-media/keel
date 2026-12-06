@@ -141,19 +141,23 @@ test("a message is sent as the window would send it, once", async () => {
   expect(await app.send("   ")).toBe(false);
 });
 
-test("words typed while a turn runs join it, and when they cannot the page says so and keeps them", async () => {
-  const { world, far, state, app } = await begin({ token: "tok", confirmed: true }, { busy: true });
+test("a message sent while a turn runs is queued, and goes when the turn ends", async () => {
+  const { far, state, app } = await begin({ token: "tok", confirmed: true }, { busy: true });
   await far.until(() => state().projects);
   app.open("p1", "lane-1");
   await far.push("/p/p1/api/chat/events", "caught-up", { running: true }).then(() => far.until(() => far.asked.some((a) => a.path.startsWith("/p/p1/api/chat/events"))));
   await far.push("/p/p1/api/chat/events", "caught-up", { running: true });
   await far.until(() => state().open?.view.running);
   expect(await app.send("also lint")).toBe(true);
-  expect(far.asked.findLast((a) => a.path === "/p/p1/api/chat/control")!.body).toEqual({ lane: "lane-1", method: "steer", prompt: "also lint" });
-  world.steer = { status: 404, text: "No runtime." };
-  expect(await app.send("and format")).toBe(false);
-  expect(state().open!.failed).toBe("Not sent. Wait for this turn, or stop it.");
-  expect(far.asked.some((a) => a.path === "/p/p1/api/chat/send")).toBe(false);
+  expect(await app.send("and format")).toBe(true);
+  expect(state().open!.queued.map((q) => q.text)).toEqual(["also lint", "and format"]);
+  expect(far.asked.some((a) => a.method === "POST")).toBe(false);
+  app.unqueue(state().open!.queued[1].id);
+  // The turn ends: the next message is sent as a turn of its own, once.
+  await far.push("/p/p1/api/chat/events", "caught-up", { running: false });
+  await far.until(() => far.asked.some((a) => a.path === "/p/p1/api/chat/send"));
+  expect(far.asked.filter((a) => a.path === "/p/p1/api/chat/send").map((a) => (a.body as { prompt: string }).prompt)).toEqual(["also lint"]);
+  expect(state().open!.queued).toEqual([]);
 });
 
 test("a card appears when the computer says one is waiting, and each kind is answered its own way", async () => {
@@ -307,7 +311,7 @@ test("with no pairing the page says how to get one, and a broken link says so", 
 });
 
 const card = (id: string): Pending => ({ id, lane: "lane-1", tool: "Bash", command: "ls", input: null, session_id: "s-1" });
-const opened = (change: Partial<Open> = {}, view: Partial<Open["view"]> = {}): Open => ({ project: "p1", lane: "lane-1", view: { ...EMPTY, ...view }, cards: [], sending: false, ...change });
+const opened = (change: Partial<Open> = {}, view: Partial<Open["view"]> = {}): Open => ({ project: "p1", lane: "lane-1", view: { ...EMPTY, ...view }, cards: [], sending: false, queued: [], ...change });
 const PROJECT: Project = { id: "p1", name: "storefront", lanes: [LANE], needs: [] };
 
 test("a card waiting beats a lane working, on every screen", () => {

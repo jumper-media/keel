@@ -329,6 +329,8 @@ interface State {
   select(lane: string): void;
   /// Read a lane's conversation back if it has one and it is not on screen yet.
   load(lane: string): void;
+  /** Start every project's daemon, so a paired phone can list them all; see `wake`. */
+  wake(): void;
   send(lane: string, prompt: string, attachments?: Attachment[], system?: string, references?: FileReference[]): Promise<boolean>;
   stop(lane: string): Promise<void>;
   editQueued(lane: string, id: string): void;
@@ -1172,8 +1174,40 @@ export const useStore = create<State>()((set, getState, api) => {
     } finally { connecting.delete(lid); }
   }
 
+  /// Between one project's daemon starting and the next: several at once is a launch that stalls.
+  const WAKE_GAP_MS = 400;
+  let waking = false;
+  /// A project's daemon starts when the project is first used, and a paired phone lists only
+  /// projects whose daemon is running: after a launch the phone showed the one or two projects
+  /// clicked into since, and none of the rest of the sidebar. With a phone paired, every
+  /// project is started, one after another. Without one, nothing is: the cost is a process a
+  /// project, and nobody is there to see them.
+  async function wake() {
+    if (waking) return;
+    waking = true;
+    try {
+      const gateway = await invoke<Endpoint>("gateway");
+      const view = await get<{ devices?: unknown[] }>(gateway, "/api/gateway");
+      if (!view?.devices?.length) return;
+      for (const path of getState().order) {
+        if (getState().projects[path]?.endpoint) continue;
+        await endpoint(path).catch(() => undefined);
+        await new Promise((done) => setTimeout(done, WAKE_GAP_MS));
+      }
+    } catch {
+      // No gateway, or it did not answer: nothing is paired through it either.
+    } finally {
+      waking = false;
+    }
+  }
+  // After the window has drawn: starting daemons is not on the way to the first screen.
+  setTimeout(() => void wake(), 3000);
+  // And when a phone pairs later (`devices.ts` says so, by name rather than by import).
+  if (typeof window !== "undefined") window.addEventListener("keel:phone-paired", () => void wake());
+
   return {
     ...load(),
+    wake: () => void wake(),
     chatInterface: (() => { try { return localStorage.getItem("keel.chat-interface") === "terminal" ? "terminal" : "chat"; } catch { return "chat"; } })(),
     setChatInterface(value) {
       set({ chatInterface: value });

@@ -80,6 +80,15 @@ export interface Open {
   failed?: string;
   /** The agent in a terminal lane asked something in its own terminal, which only the computer can answer. */
   asking?: boolean;
+  /** Messages sent while a turn was running: each goes when the turn before it ends. */
+  queued: Queued[];
+}
+
+/** A message waiting for the running turn to end. */
+export interface Queued {
+  id: string;
+  text: string;
+  attachments: Attached[];
 }
 
 export interface State {
@@ -171,6 +180,8 @@ export interface Controller {
   /** Keep a picture on the computer for the open lane's next message. Nothing when it fails, and `failed` says why. */
   attach(bytes: Uint8Array, name: string): Promise<Attached | undefined>;
   stop(): Promise<void>;
+  /** Take a message back out of the queue before it is sent. */
+  unqueue(id: string): void;
   /** Read further back in the open lane, when its start was left out. */
   earlier(): void;
   /** Read something of the open lane's project: `path` is the project's own API path. */
@@ -205,7 +216,7 @@ export function start(pairing: Pairing | "bad" | undefined, seams: Seams): Contr
   if (!pairing || pairing === "bad") {
     store.set({ pair: { kind: pairing ? "bad" : "none" } });
     const nothing = async () => undefined;
-    return { store, retry() {}, forget() {}, notifyAt: async () => false, refresh: nothing, open() {}, leave() {}, send: async () => false, attach: async () => undefined, stop: nothing, earlier() {}, read: async () => undefined as never, watch: () => () => undefined, term: nothing, answer: nothing, close() {} };
+    return { store, retry() {}, forget() {}, notifyAt: async () => false, refresh: nothing, open() {}, leave() {}, send: async () => false, attach: async () => undefined, stop: nothing, unqueue() {}, earlier() {}, read: async () => undefined as never, watch: () => () => undefined, term: nothing, answer: nothing, close() {} };
   }
   let kept: Pairing = pairing;
   let over = false;
@@ -349,7 +360,7 @@ export function start(pairing: Pairing | "bad" | undefined, seams: Seams): Contr
     const listed = store.get().projects;
     if (listed && !listed.some((p) => p.id === project)) return;
     const id = ++watching;
-    store.set({ open: { project, lane: laneId, view: EMPTY, cards: [], sending: false } });
+    store.set({ open: { project, lane: laneId, view: EMPTY, cards: [], sending: false, queued: waitingFor.get(laneId) ?? [] } });
     const journal = () => {
       const view = store.get().open?.view ?? EMPTY;
       const l = info();
@@ -382,11 +393,27 @@ export function start(pairing: Pairing | "bad" | undefined, seams: Seams): Contr
     // one burst, and a screen redrawn for each is the lane opening slowly.
     let staged: LaneView | undefined;
     let due: ReturnType<typeof setTimeout> | undefined;
+    // A queued message has been sent and its turn has not been seen to start yet: the next one
+    // waits for that turn, not for the moment between the two.
+    let sent = false;
     const draw = () => {
       due = undefined;
       const view = staged;
       staged = undefined;
-      if (view && id === watching) lane({ view });
+      if (!view || id !== watching) return;
+      lane({ view });
+      if (view.running) sent = false;
+      const next = store.get().open?.queued[0];
+      // The turn ended (every way one can: done, stopped, failed): the next message goes.
+      if (!next || view.running || !view.loaded || sent || store.get().open?.sending) return;
+      sent = true;
+      queue(laneId, (waiting) => waiting.filter((q) => q.id !== next.id));
+      void send(next.text, next.attachments).then((went) => {
+        if (went || id !== watching) return;
+        // Not sent: back at the head of the queue, with why above the field.
+        sent = false;
+        queue(laneId, (waiting) => [next, ...waiting]);
+      });
     };
     const stage = (change: (view: LaneView) => LaneView) => {
       staged = change(staged ?? store.get().open?.view ?? EMPTY);
@@ -453,12 +480,17 @@ export function start(pairing: Pairing | "bad" | undefined, seams: Seams): Contr
       return false;
     }
     if (readOnly(l) && !typed(l)) return false;
+    // A turn is running: the message waits its turn, as it does on the computer.
+    if (!typed(l) && open.view.running) {
+      queue(open.lane, (waiting) => [...waiting, { id: `q${++queuedSoFar}`, text, attachments }]);
+      here({ failed: undefined });
+      return true;
+    }
     here({ sending: true, failed: undefined });
     const base = `/p/${open.project}/api/chat`;
     try {
+      // A terminal's own program takes what is typed while it works, and queues it itself.
       if (typed(l)) await calls.post(`/p/${open.project}/api/term/send`, { lane: open.lane, text, attachments });
-      // Words joining a running turn carry no files of their own, so a picture is named in them.
-      else if (open.view.running) await steer(`${base}/control`, open.lane, attachments.length ? `${text}\n\nAttached files in this checkout (read them):\n${attachments.map((a) => a.path).join("\n")}`.trim() : text);
       else {
         const session = open.view.session ?? (l.known ? l.session : undefined);
         const body = { id: (seams.uuid ?? uuid)(), lane: open.lane, prompt: text, attachments, mode: "acceptEdits", provider: l.agent, session, wt: l.wt, model: l.model, effort: l.effort, auto_commit: true };
@@ -472,14 +504,14 @@ export function start(pairing: Pairing | "bad" | undefined, seams: Seams): Contr
     }
   }
 
-  /** Words join a running turn where the agent can take them; nothing is queued on a phone. */
-  async function steer(path: string, laneId: string, prompt: string) {
-    const joined = await calls.post<{ ok?: boolean }>(path, { lane: laneId, method: "steer", prompt }).catch((why) => {
-      // A dropped connection is its own reason; only the computer's "no" means the turn cannot take words.
-      if (why instanceof Cut) throw why;
-      return undefined;
-    });
-    if (!joined?.ok) throw new Refused(CONFLICT, "Wait for this turn, or stop it.");
+  /** Each lane's queue, kept while the page lives so leaving a lane does not lose it. */
+  const waitingFor = new Map<string, Queued[]>();
+  /** Numbers the queue's entries: only this page ever names one. */
+  let queuedSoFar = 0;
+  function queue(laneId: string, change: (waiting: Queued[]) => Queued[]) {
+    const now = change(waitingFor.get(laneId) ?? []);
+    waitingFor.set(laneId, now);
+    if (store.get().open?.lane === laneId) lane({ queued: now });
   }
 
   /** Post once, and once more with the same id if the connection was cut: the id makes it one turn. */
@@ -554,6 +586,10 @@ export function start(pairing: Pairing | "bad" | undefined, seams: Seams): Contr
     send,
     attach,
     stop,
+    unqueue(id) {
+      const open = store.get().open;
+      if (open) queue(open.lane, (waiting) => waiting.filter((q) => q.id !== id));
+    },
     earlier: () => further?.(),
     read<T>(path: string) {
       const open = store.get().open;

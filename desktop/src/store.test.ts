@@ -29,6 +29,22 @@ afterEach(() => { vi.useRealTimers(); vi.unstubAllGlobals(); });
 /** Let a send's few awaits (the endpoint, the shared-tree check, the post) run, without timers. */
 const settle = async () => { for (let i = 0; i < 12; i++) await Promise.resolve(); };
 
+describe("a paired phone", () => {
+  it("has every project's daemon started, so it can list them all; with no phone none is", async () => {
+    const store = await fixture();
+    store.setState((s) => ({ order: ["/repo", "/other"], projects: { ...s.projects, "/other": { path: "/other", name: "Other", lanes: [] } } }));
+    mocks.get.mockImplementation(async (_ep: unknown, path: string) => (path === "/api/gateway" ? { devices: [] } : []));
+    store.getState().wake();
+    await settle();
+    expect(mocks.invoke).not.toHaveBeenCalledWith("open_project", { path: "/other" });
+    mocks.get.mockImplementation(async (_ep: unknown, path: string) => (path === "/api/gateway" ? { devices: [{ id: "phone" }] } : []));
+    store.getState().wake();
+    await vi.waitFor(() => expect(mocks.invoke).toHaveBeenCalledWith("open_project", { path: "/other" }));
+    // The one already running is left alone.
+    expect(mocks.invoke).not.toHaveBeenCalledWith("open_project", { path: "/repo" });
+  });
+});
+
 describe("finished lanes", () => {
   async function finishWhile(active: string) {
     const store = await fixture();

@@ -5,6 +5,9 @@ import { invoke } from "@tauri-apps/api/core";
 import { openUrl } from "@tauri-apps/plugin-opener";
 import { del, get, post, type Endpoint } from "./api";
 
+/** Fired on `window` when the gateway reports a newly paired phone. */
+export const PHONE_PAIRED = "keel:phone-paired";
+
 /** `relay` is "4G": through the relay Oya runs. Offered only when the gateway reports one. */
 export type Reach = "off" | "relay" | "tailscale" | "lan";
 /** `relay`: paired through 4G, and so unreachable on Wi-Fi or Tailscale; the reverse when false. */
@@ -169,6 +172,7 @@ function useGateway(attempt: number) {
   const [error, setError] = useState<string>();
   useEffect(() => {
     let live = true;
+    let phones = 0;
     const follow = async (progressed: () => void) => {
       // Asked each time: a gateway started again has a new port and a new token.
       const endpoint = await invoke<Endpoint>("gateway").catch((e) => { setView(undefined); throw e; });
@@ -178,6 +182,10 @@ function useGateway(attempt: number) {
       progressed();
       while (live) {
         setView(next);
+        // A phone just paired: every project is started, so it can list them all.
+        // Said as an event: the store starts the daemons, and this module does not load it.
+        if (next.devices.length > phones) window.dispatchEvent(new Event(PHONE_PAIRED));
+        phones = next.devices.length;
         setError(undefined);
         next = await get<GatewayView>(endpoint, "/api/gateway", { after: next.version }).catch((e) => { setView(undefined); throw e; });
       }
