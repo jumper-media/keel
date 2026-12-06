@@ -26,6 +26,8 @@ export interface Env {
   APPLE_IAP_KEY?: string;
   APPLE_IAP_KEY_ID?: string;
   APPLE_IAP_ISSUER?: string;
+  /** GitHub logins whose sandbox (TestFlight) purchases count here, for testing; nobody else's. */
+  APPLE_SANDBOX_ACCOUNTS?: string;
   /** How many code claims one address may make: a code is 256 bits, but guessing is still asking. */
   CLAIMS?: RateLimit;
   /** How many changes one signed-in account may make: each can cost a database write or a call to Stripe. */

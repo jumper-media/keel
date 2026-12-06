@@ -248,6 +248,23 @@ describe("paying in the iPhone app", () => {
     expect(await (await go("/account", { headers: { cookie: session } })).text()).toContain("bought in the iPhone app");
   });
 
+  it("keeps the plan when an older transaction of the same subscription is claimed again", async () => {
+    await env.DB.prepare("UPDATE accounts SET apple_uuid = lower(hex(randomblob(16))) WHERE apple_uuid = ?").bind(APPLE_ACCOUNT).run();
+    await env.DB.prepare("DELETE FROM entitlements WHERE source = 'apple'").run();
+    const { token } = await buyer(504, "t");
+    await claim("1001");
+    expect(await (await claim("1006")).json()).toEqual({ result: "recorded" });
+    expect((await plan(token)).plan).toBe("4g");
+  });
+
+  it("counts a TestFlight purchase only for an account allowed to test with one", async () => {
+    await env.DB.prepare("UPDATE accounts SET apple_uuid = lower(hex(randomblob(16))) WHERE apple_uuid = ?").bind(APPLE_ACCOUNT).run();
+    await env.DB.prepare("DELETE FROM entitlements WHERE source = 'apple'").run();
+    const { token } = await buyer(505, "stranger");
+    expect(await (await claim("1004")).json()).toEqual({ result: "ignored" });
+    expect((await plan(token)).plan).toBe("none");
+  });
+
   it("finds a TestFlight purchase in the sandbox, and follows a refund through Apple's notification", async () => {
     await env.DB.prepare("UPDATE accounts SET apple_uuid = lower(hex(randomblob(16))) WHERE apple_uuid = ?").bind(APPLE_ACCOUNT).run();
     const { token } = await buyer(502, "r");

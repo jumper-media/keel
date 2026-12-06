@@ -48,38 +48,76 @@ export interface Transaction {
   revocationDate?: number;
 }
 
-/** One transaction as Apple has it now: production first, then the sandbox TestFlight buys in. */
-async function transaction(env: Env, id: string): Promise<Transaction | undefined> {
+interface Renewal {
+  gracePeriodExpiresDate?: number;
+}
+
+/** Apple's subscription statuses (Get All Subscription Statuses). */
+const ACTIVE = 1;
+const GRACE = 4;
+const REVOKED = 5;
+
+/** A subscription as Apple has it now: its latest transaction and status, never the one named. */
+export interface Current {
+  environment: string;
+  status: number;
+  tx: Transaction;
+  renewal?: Renewal;
+}
+
+/**
+ * The current state of the subscription a transaction belongs to: production first, then the
+ * sandbox TestFlight and App Review buy in. Any transaction id of a renewal chain gives the
+ * chain's latest, so an old id can never roll a plan back to what it was then.
+ */
+async function current(env: Env, id: string): Promise<Current | undefined> {
   const bearer = await token(env);
   for (const server of [PRODUCTION, SANDBOX]) {
-    const answer = await fetch(`${server}/inApps/v1/transactions/${encodeURIComponent(id)}`, { headers: { authorization: `Bearer ${bearer}` }, signal: AbortSignal.timeout(ASK_MS) });
+    const answer = await fetch(`${server}/inApps/v1/subscriptions/${encodeURIComponent(id)}`, { headers: { authorization: `Bearer ${bearer}` }, signal: AbortSignal.timeout(ASK_MS) });
     if (answer.status === NOT_FOUND) continue;
     if (!answer.ok) throw new Error(`App Store: ${answer.status}`);
-    const { signedTransactionInfo } = (await answer.json()) as { signedTransactionInfo?: string };
-    return signedTransactionInfo ? payloadOf<Transaction>(signedTransactionInfo) : undefined;
+    const body = (await answer.json()) as { environment?: string; data?: { lastTransactions?: { status?: number; signedTransactionInfo?: string; signedRenewalInfo?: string }[] }[] };
+    for (const last of (body.data ?? []).flatMap((group) => group.lastTransactions ?? [])) {
+      const tx = last.signedTransactionInfo ? payloadOf<Transaction>(last.signedTransactionInfo) : undefined;
+      if (!tx || tx.productId !== env.APPLE_PRODUCT) continue;
+      const renewal = last.signedRenewalInfo ? payloadOf<Renewal>(last.signedRenewalInfo) : undefined;
+      return { environment: body.environment ?? "", status: last.status ?? 0, tx, renewal };
+    }
+    return undefined;
   }
   return undefined;
 }
 
-/** What a transaction is worth: paid to its expiry, nothing once refunded or revoked. */
-export function worth(tx: Transaction): { status: string; paid_until: number } {
-  if (tx.revocationDate) return { status: "ended", paid_until: 0 };
-  return { status: "active", paid_until: tx.expiresDate ?? 0 };
+/** What a subscription is worth now: to its expiry while active, to the end of Apple's billing
+ *  grace while a card is retried, nothing once refunded or revoked, and its past expiry otherwise. */
+export function worth(now: Pick<Current, "status" | "tx" | "renewal">): { status: string; paid_until: number } {
+  if (now.status === REVOKED || now.tx.revocationDate) return { status: "ended", paid_until: 0 };
+  if (now.status === GRACE) return { status: "past_due", paid_until: now.renewal?.gracePeriodExpiresDate ?? now.tx.expiresDate ?? 0 };
+  return { status: now.status === ACTIVE ? "active" : "ended", paid_until: now.tx.expiresDate ?? 0 };
 }
 
-/** Read a transaction again from Apple and record it on the account it was bought for. */
+/** Whether a sandbox purchase may count here: in production, only for the accounts listed in
+ *  APPLE_SANDBOX_ACCOUNTS (for testing the purchase). Anyone can buy in TestFlight for free. */
+const sandboxAllowed = (env: Env, login: string) => (env.APPLE_SANDBOX_ACCOUNTS ?? "").split(",").map((l) => l.trim()).includes(login);
+
+/** Read the subscription a transaction belongs to from Apple and record its current state on the account it was bought for. */
 export async function claim(env: Env, id: string): Promise<"recorded" | "ignored"> {
-  const tx = await transaction(env, id);
-  if (!tx || tx.bundleId !== env.APPLE_BUNDLE_ID || tx.productId !== env.APPLE_PRODUCT || !tx.appAccountToken || !tx.originalTransactionId) return "ignored";
+  const now = await current(env, id);
+  const tx = now?.tx;
+  if (!now || !tx || tx.bundleId !== env.APPLE_BUNDLE_ID || !tx.appAccountToken || !tx.originalTransactionId) return "ignored";
   const account = await byApple(env, tx.appAccountToken);
   if (!account) return "ignored";
-  await record(env, { source: "apple", ref: tx.originalTransactionId, account_id: account.id, ...worth(tx) });
+  if (now.environment !== "Production" && !sandboxAllowed(env, account.login)) return "ignored";
+  await record(env, { source: "apple", ref: tx.originalTransactionId, account_id: account.id, ...worth(now) });
   return "recorded";
 }
+
+/** A transaction id as the App Store writes one. */
+export const TRANSACTION = /^\d{1,32}$/;
 
 /** App Store Server Notifications v2: the transaction a notification is about, claimed again. */
 export async function notify(env: Env, signedPayload: string): Promise<"recorded" | "ignored"> {
   const note = payloadOf<{ data?: { signedTransactionInfo?: string } }>(signedPayload);
   const tx = note?.data?.signedTransactionInfo ? payloadOf<Transaction>(note.data.signedTransactionInfo) : undefined;
-  return tx?.transactionId ? claim(env, tx.transactionId) : "ignored";
+  return tx?.transactionId && TRANSACTION.test(tx.transactionId) ? claim(env, tx.transactionId) : "ignored";
 }

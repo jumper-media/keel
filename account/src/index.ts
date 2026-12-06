@@ -126,11 +126,13 @@ const ROUTES: Record<string, Handler> = {
     if (!apple.configured(env)) return said("The App Store isn't connected yet.", CONFLICT);
     if (env.CLAIMS && !(await env.CLAIMS.limit({ key: claimant(request) })).success) return said("Too many tries.", TOO_MANY);
     const { transactionId } = (await request.json().catch(() => ({}))) as { transactionId?: unknown };
-    if (typeof transactionId !== "string" || !/^\d{1,32}$/.test(transactionId)) return said("Not a transaction.", BAD_REQUEST);
+    if (typeof transactionId !== "string" || !apple.TRANSACTION.test(transactionId)) return said("Not a transaction.", BAD_REQUEST);
     return apple.claim(env, transactionId).then((result) => json({ result }), () => said("The App Store didn't answer. Try again.", BAD_GATEWAY));
   },
   "POST /api/apple/notify": async (request, env) => {
     if (!apple.configured(env)) return said("The App Store isn't connected yet.", CONFLICT);
+    // Unsigned callers can reach this, and each notification costs calls to Apple: limited like a claim.
+    if (env.CLAIMS && !(await env.CLAIMS.limit({ key: `notify:${claimant(request)}` })).success) return said("Too many tries.", TOO_MANY);
     const { signedPayload } = (await request.json().catch(() => ({}))) as { signedPayload?: unknown };
     if (typeof signedPayload !== "string") return said("Not a notification.", BAD_REQUEST);
     // A failure is Apple's cue to send it again, which is safe: it is read back from Apple.

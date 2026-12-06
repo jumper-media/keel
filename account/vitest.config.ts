@@ -11,23 +11,26 @@ const IAP_KEY = generateKeyPairSync("ec", { namedCurve: "P-256" }).privateKey.ex
 /** The purchase the App Store stand-in knows of, by transaction id. */
 export const APPLE_ACCOUNT = "11111111-1111-4111-8111-111111111111";
 const DAY_MS = 86_400_000;
+const DAY_S = 86_400;
 const signed = (value: object) => `h.${Buffer.from(JSON.stringify(value)).toString("base64url")}.s`;
 function appStore(url: URL, request: Request, sandbox: boolean): Response {
   if (!/^Bearer [\w-]+\.[\w-]+\.[\w-]+$/.test(request.headers.get("authorization") ?? "")) return new Response("", { status: 401 });
-  const id = /\/inApps\/v1\/transactions\/(\d+)$/.exec(url.pathname)?.[1];
-  const base = { transactionId: id, originalTransactionId: "2001", bundleId: "ai.oya.factory.mobile", productId: "ai.oya.factory.4g.monthly", appAccountToken: APPLE_ACCOUNT, expiresDate: Date.now() + 30 * DAY_MS };
-  const known: Record<string, object> = {
-    "1001": base,
-    "1002": { ...base, revocationDate: Date.now() },
-    "1003": { ...base, productId: "ai.oya.browser.developer", originalTransactionId: "2003" },
-    "1005": { ...base, appAccountToken: "22222222-2222-4222-8222-222222222222", originalTransactionId: "2005" },
+  const id = /\/inApps\/v1\/subscriptions\/(\d+)$/.exec(url.pathname)?.[1] ?? "";
+  // The latest of a renewal chain, whichever of its transaction ids is asked about.
+  const latest = { transactionId: "1001", originalTransactionId: "2001", bundleId: "ai.oya.factory.mobile", productId: "ai.oya.factory.4g.monthly", appAccountToken: APPLE_ACCOUNT, expiresDate: Date.now() + 30 * DAY_MS };
+  const chains: Record<string, { status: number; tx: object }> = {
+    // 1001 is the latest renewal; 1006 an earlier one of the same chain.
+    "1001": { status: 1, tx: latest },
+    "1006": { status: 1, tx: latest },
+    "1002": { status: 5, tx: { ...latest, revocationDate: Date.now() } },
+    "1003": { status: 1, tx: { ...latest, productId: "ai.oya.browser.developer", originalTransactionId: "2003" } },
+    "1005": { status: 1, tx: { ...latest, appAccountToken: "22222222-2222-4222-8222-222222222222", originalTransactionId: "2005" } },
   };
   // 1004 was bought in TestFlight: only the sandbox has it.
-  const tx = id === "1004" ? (sandbox ? { ...base, originalTransactionId: "2004" } : undefined) : sandbox ? undefined : known[id ?? ""];
-  return tx ? Response.json({ signedTransactionInfo: signed(tx) }) : new Response("", { status: 404 });
+  const chain = id === "1004" ? (sandbox ? { status: 1, tx: { ...latest, originalTransactionId: "2004" } } : undefined) : sandbox ? undefined : chains[id];
+  if (!chain) return new Response("", { status: 404 });
+  return Response.json({ environment: sandbox ? "Sandbox" : "Production", data: [{ lastTransactions: [{ status: chain.status, signedTransactionInfo: signed(chain.tx) }] }] });
 }
-
-const DAY_S = 86_400;
 
 /**
  * Supabase: a code `good-<id>-<login>-<challenge>` signs in that GitHub user, but only for the
