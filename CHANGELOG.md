@@ -5,6 +5,7 @@ All notable changes to Keel are recorded here. Format follows Keep a Changelog.
 ## [Unreleased]
 
 ### Changed
+- Added the SaaSCity directory badge to the Oya Factory homepage footer.
 - Added lane-gated page evaluation, frame-aware reads and hit testing with native browser,
   profile and DPR identity on browser results and errors. Replaced diagnostic DOM clicks with
   native input on supported paths; explicitly refused shielded macOS Oya and hidden/fixed-size
