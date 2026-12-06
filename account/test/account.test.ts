@@ -60,7 +60,8 @@ describe("signing in", () => {
   it("signs a GitHub user in, and the account page says who", async () => {
     const session = await signIn(101, "mo");
     const page = await (await go("/account", { headers: { cookie: session } })).text();
-    expect(page).toContain("Signed in as @mo. No 4G plan.");
+    expect(page).toContain("@mo</b>");
+    expect(page).toContain("No 4G plan.");
   });
 
   it("asks Supabase for GitHub, returning exactly to the address on its allowlist", async () => {

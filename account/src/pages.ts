@@ -1,5 +1,6 @@
-// The account pages, drawn on the server in the site's own markup and stylesheet: one sentence
-// that says where things stand, and one thing to do about it. No script.
+// The account pages, drawn on the server in the site's own frame: a card per thing, a status
+// pill that says where the plan stands at a glance, the sentence that says it in full, and one
+// thing to do about it. No script.
 import type { Account, Computer, Entitlement } from "./accounts";
 import { standing } from "./entitled";
 import { esc } from "./http";
@@ -8,6 +9,9 @@ const SUPPORT = '<a href="mailto:support@oyafactory.com">support@oyafactory.com<
 /** How many times "Turning 4G on…" looks again before it says it is taking a while. */
 const PAID_LOOKS = 4;
 const PAID_EVERY_S = 3;
+
+const GITHUB_MARK = '<svg viewBox="0 0 16 16" aria-hidden="true"><path fill="currentColor" d="M8 0C3.58 0 0 3.58 0 8c0 3.54 2.29 6.53 5.47 7.59.4.07.55-.17.55-.38 0-.19-.01-.82-.01-1.49-2.01.37-2.53-.49-2.69-.94-.09-.23-.48-.94-.82-1.13-.28-.15-.68-.52-.01-.53.63-.01 1.08.58 1.23.82.72 1.21 1.87.87 2.33.66.07-.52.28-.87.51-1.07-1.78-.2-3.64-.89-3.64-3.95 0-.87.31-1.59.82-2.15-.08-.2-.36-1.02.08-2.12 0 0 .67-.21 2.2.82.64-.18 1.32-.27 2-.27.68 0 1.36.09 2 .27 1.53-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.51.56.82 1.27.82 2.15 0 3.07-1.87 3.75-3.65 3.95.29.25.54.73.54 1.48 0 1.07-.01 1.93-.01 2.2 0 .21.15.46.55.38A8.013 8.013 0 0016 8c0-4.42-3.58-8-8-8z"/></svg>';
+const LAPTOP = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="4" y="5" width="16" height="11" rx="2"/><path d="M2 19h20"/></svg>';
 
 function shell(title: string, body: string, refresh = ""): string {
   return `<!doctype html>
@@ -21,23 +25,27 @@ function shell(title: string, body: string, refresh = ""): string {
   <meta name="theme-color" content="#1a1a1a">
   <link rel="icon" href="/assets/favicon.svg" type="image/svg+xml">
   <link rel="stylesheet" href="/styles.css">
+  <link rel="stylesheet" href="/account.css">
 </head>
 <body>
   <header class="nav wrap">
     <a class="brand" href="/" aria-label="Oya Factory home"><img src="/assets/logo.svg" alt="" width="28" height="28"><span>Oya Factory</span></a>
-    <nav aria-label="Primary"><a href="/pricing/">Pricing</a><a href="/support/">Support</a><a class="nav-cta" href="/#install">Download</a></nav>
+    <nav aria-label="Primary"><a href="/support/">Support</a><a class="nav-cta" href="/#install">Download</a></nav>
   </header>
-  <main class="page wrap account">
 ${body}
-  </main>
   <footer class="foot wrap"><a class="brand" href="/"><img src="/assets/logo.svg" alt="" width="22" height="22"><span>Oya Factory</span></a><nav aria-label="More"><a href="/">Home</a><a href="/support/">Support</a><a href="/privacy/">Privacy</a><a href="/terms/">Terms</a></nav></footer>
 </body>
 </html>`;
 }
 
-/** A button that posts to this service: every change is a form, so nothing works without the person's click. */
-const post = (action: string, label: string, primary = false, fields: Record<string, string> = {}) =>
-  `<form method="post" action="${action}" class="inline">${Object.entries(fields).map(([k, v]) => `<input type="hidden" name="${esc(k)}" value="${esc(v)}">`).join("")}<button class="button${primary ? " primary" : ""}" type="submit">${esc(label)}</button></form>`;
+/** A button that posts to this service: every change is a form, so nothing happens without the person's click. */
+const post = (action: string, label: string, kind: "primary" | "plain" | "quiet" = "plain", fields: Record<string, string> = {}) => {
+  const hidden = Object.entries(fields).map(([k, v]) => `<input type="hidden" name="${esc(k)}" value="${esc(v)}">`).join("");
+  const cls = kind === "quiet" ? "quiet" : `btn${kind === "primary" ? " primary" : ""}`;
+  return `<form method="post" action="${action}" class="inline">${hidden}<button class="${cls}" type="submit">${esc(label)}</button></form>`;
+};
+
+const day = (ms: number) => new Date(ms).toLocaleDateString("en-US", { month: "long", day: "numeric", year: "numeric", timeZone: "UTC" });
 
 /** Two live subscriptions, said as where each was bought. */
 const both = (live: Entitlement[]) => {
@@ -48,71 +56,110 @@ const both = (live: Entitlement[]) => {
 /** A web subscription whose card failed and that Stripe has not given up on. */
 export const failing = (rows: Entitlement[]) => rows.some((row) => row.source === "stripe" && row.status === "past_due");
 
-const day = (ms: number) => new Date(ms).toLocaleDateString("en-US", { month: "long", day: "numeric", year: "numeric", timeZone: "UTC" });
+interface Plan {
+  pill: string;
+  tone: "on" | "warn" | "bad" | "";
+  line: string;
+  action: string;
+  /** Show the price and what the plan does: nothing is paid for yet. */
+  pitch?: boolean;
+  refresh?: string;
+}
 
-/** Where the plan stands, in one sentence, and what can be done about it. */
-function plan(rows: Entitlement[], login: string, paid: number | undefined, now = Date.now()): { line: string; action: string; refresh?: string } {
+/** Where the plan stands: a word for the pill, a sentence, and what can be done about it. */
+function plan(rows: Entitlement[], paid: number | undefined, now = Date.now()): Plan {
   const live = rows.filter((row) => row.paid_until > now);
   const best = standing(rows, now);
-  if (live.length > 1) return { line: `You have two 4G subscriptions, ${both(live)}. One is enough: cancel the other.`, action: live.some((row) => row.source === "stripe") ? post("/api/portal", "Manage web billing") : "" };
+  if (live.length > 1) return { pill: "Active", tone: "on", line: `You have two 4G subscriptions, ${both(live)}. One is enough: cancel the other.`, action: live.some((row) => row.source === "stripe") ? post("/api/portal", "Manage web billing") : "" };
   // A card that failed past its grace: Stripe is still retrying it, so the plan is paused and
   // not gone, and a second subscription would be charged beside the first when a retry works.
-  if (!best && failing(rows)) return { line: "4G is paused: the last payment failed. Update your card to turn it back on.", action: post("/api/portal", "Update card", true) };
+  if (!best && failing(rows)) return { pill: "Paused", tone: "bad", line: "4G is paused: the last payment failed. Update your card to turn it back on.", action: post("/api/portal", "Update card", "primary") };
   if (!best) {
-    if (paid && paid <= PAID_LOOKS) return { line: "Payment received. Turning 4G on…", action: "", refresh: `<meta http-equiv="refresh" content="${PAID_EVERY_S};url=/account?paid=${paid + 1}">` };
-    if (paid) return { line: "Payment received. This is taking longer than usual. Reload in a minute.", action: '<a class="button" href="/account">Reload</a>' };
-    return { line: `Signed in as @${esc(login)}. No 4G plan.`, action: post("/api/checkout", "Subscribe, $25 a month", true) };
+    if (paid && paid <= PAID_LOOKS) return { pill: "Starting", tone: "warn", line: "Payment received. Turning 4G on…", action: "", refresh: `<meta http-equiv="refresh" content="${PAID_EVERY_S};url=/account?paid=${paid + 1}">` };
+    if (paid) return { pill: "Starting", tone: "warn", line: "Payment received. This is taking longer than usual. Reload in a minute.", action: '<a class="btn" href="/account">Reload</a>' };
+    return { pill: "Not subscribed", tone: "", line: "No 4G plan.", action: post("/api/checkout", "Subscribe", "primary"), pitch: true };
   }
   if (best.source === "apple") {
     const ends = best.status === "canceling" ? `It ends ${day(best.paid_until)}.` : `Renews ${day(best.paid_until)}.`;
-    return { line: `4G plan, bought in the iPhone app. ${ends}`, action: "<p>Manage it in iPhone Settings › your name › Subscriptions.</p>" };
+    return { pill: best.status === "canceling" ? `Ends ${day(best.paid_until)}` : "Active", tone: best.status === "canceling" ? "warn" : "on", line: `4G plan, bought in the iPhone app. ${ends}`, action: '<p class="note">Manage it in iPhone Settings › your name › Subscriptions.</p>' };
   }
-  if (best.status === "past_due") return { line: `Error: the last payment failed. 4G pauses on ${day(best.paid_until)} unless it goes through.`, action: post("/api/portal", "Update card", true) };
-  if (best.status === "canceling") return { line: `4G plan ends ${day(best.paid_until)}. It works until then.`, action: post("/api/portal", "Keep the plan", true) };
-  return { line: `4G plan, $25 a month. Renews ${day(best.paid_until)}.`, action: post("/api/portal", "Manage billing") };
+  if (best.status === "past_due") return { pill: "Payment failed", tone: "bad", line: `Error: the last payment failed. 4G pauses on ${day(best.paid_until)} unless it goes through.`, action: post("/api/portal", "Update card", "primary") };
+  if (best.status === "canceling") return { pill: `Ends ${day(best.paid_until)}`, tone: "warn", line: `4G plan ends ${day(best.paid_until)}. It works until then.`, action: post("/api/portal", "Keep the plan", "primary") };
+  return { pill: "Active", tone: "on", line: `4G plan, $25 a month. Renews ${day(best.paid_until)}.`, action: post("/api/portal", "Manage billing") };
 }
 
-function computerList(list: Computer[]): string {
-  if (!list.length) return "<p>No computer is connected. In Oya Factory, open Settings › Devices and choose Sign in with GitHub.</p>";
-  const rows = list.map((c) => `<li><span>${esc(c.label)}, connected ${day(c.created)}</span>${post("/api/computers/remove", "Remove", false, { id: c.id })}</li>`).join("");
-  return `<ul class="computers">${rows}</ul>`;
+const PITCH = `<p class="price"><b>$25</b><span>/ month</span></p>
+      <ul class="perks">
+        <li>Reach your computer from your phone over 4G, from anywhere</li>
+        <li>End-to-end encrypted: Oya's relay carries it and can't read it</li>
+        <li>Wi-Fi and Tailscale stay free, with or without the plan</li>
+        <li>Cancel any time; it works until the end of the month you paid for</li>
+      </ul>`;
+
+function computersCard(list: Computer[]): string {
+  const body = list.length
+    ? `<ul class="list">${list.map((c) => `<li><span class="what"><span class="icon">${LAPTOP}</span><span>${esc(c.label)}<small>Connected ${day(c.created)}</small></span></span>${post("/api/computers/remove", "Remove", "quiet", { id: c.id })}</li>`).join("")}</ul>`
+    : `<p>Connect the computer Oya Factory runs on, so it can use 4G with this account.</p>
+      <ol class="howto"><li>Open Oya Factory on your computer</li><li>Go to Settings › Devices</li><li>Choose Sign in with GitHub</li></ol>`;
+  return `<section class="card" aria-labelledby="computers">
+      <div class="card-top"><h2 id="computers">Computers</h2>${list.length ? `<span class="count">${list.length}</span>` : ""}</div>
+      ${body}
+    </section>`;
+}
+
+const avatar = (login: string) => `<img src="https://github.com/${encodeURIComponent(login)}.png?size=96" alt="" width="48" height="48">`;
+
+export function accountPage(account: Account, rows: Entitlement[], list: Computer[], paid?: number): string {
+  const p = plan(rows, paid);
+  return shell("Account", `  <main class="acct">
+    <div class="who">${avatar(account.login)}<span class="name"><small>Signed in with GitHub</small><b>@${esc(account.login)}</b></span>${post("/api/signout", "Sign out", "quiet")}</div>
+    <section class="card" aria-labelledby="plan">
+      <div class="card-top"><h2 id="plan">4G plan</h2><span class="pill ${p.tone}">${esc(p.pill)}</span></div>
+      ${p.pitch ? PITCH : ""}
+      <p class="status${p.tone === "bad" ? " alert" : ""}${p.pitch ? " sr" : ""}" role="status">${p.line}</p>
+      <div class="actions">${p.action}</div>
+    </section>
+    ${computersCard(list)}
+  </main>`, p.refresh);
+}
+
+const signInButton = (back: string) => `<a class="btn primary wide" href="/auth/github?return=${encodeURIComponent(back)}">${GITHUB_MARK}Continue with GitHub</a>`;
+const FINE = '<p class="fine">By continuing you agree to the <a href="/terms/">Terms</a> and <a href="/privacy/">Privacy policy</a>.</p>';
+
+function authCard(title: string, inner: string): string {
+  return `  <main class="auth">
+    <section class="card stack center">
+      <img class="logo" src="/assets/logo.svg" alt="">
+      <h1>${esc(title)}</h1>
+${inner}
+    </section>
+  </main>`;
 }
 
 export function signedOutPage(): string {
-  return shell("Account", `    <h1>Account</h1>
-    <p class="lede">Sign in to buy or manage the 4G plan. The apps need no account.</p>
-    <p><a class="button primary" href="/auth/github?return=/account">Continue with GitHub</a></p>`);
-}
-
-export function accountPage(account: Account, rows: Entitlement[], list: Computer[], paid?: number): string {
-  const { line, action, refresh } = plan(rows, account.login, paid);
-  return shell("Account", `    <h1>Account</h1>
-    <p class="lede" role="status">${line}</p>
-    ${action}
-    <section aria-labelledby="computers"><h2 id="computers">Computers</h2>
-      <p>A connected computer can check this account's plan, and nothing else.</p>
-      ${computerList(list)}
-    </section>
-    <p>${post("/api/signout", "Sign out")}</p>`, refresh);
+  return shell("Sign in", authCard("Sign in to Oya Factory", `      <p>Manage the 4G plan and the computers connected to it. The apps themselves need no account.</p>
+      ${signInButton("/account")}
+      ${FINE}`));
 }
 
 /** The page a computer's sign-in opens: who to connect it as. */
 export function connectPage(login: string | undefined, callback: string, state: string): string {
   const back = `/account/connect?${new URLSearchParams({ callback, state })}`;
-  const body = login
-    ? `    <p class="lede">Connect as @${esc(login)}? Oya Factory on this computer will be able to check this account's 4G plan.</p>
-    ${post("/api/connect", "Connect", true, { callback, state })}
-    <p>Not you? ${post("/api/signout", "Sign out", false, { return: back })}</p>`
-    : `    <p class="lede">Oya Factory on this computer asked to use your account for 4G.</p>
-    <p><a class="button primary" href="/auth/github?return=${encodeURIComponent(back)}">Continue with GitHub</a></p>`;
-  return shell("Connect this computer", `    <h1>Connect this computer</h1>
-${body}
-    <p>If the next page doesn’t open, Oya Factory was closed. Open it and sign in again.</p>`);
+  const inner = login
+    ? `      <p>Oya Factory on this computer wants to use your account for 4G. It will be able to check the plan, and nothing else.</p>
+      <div class="who">${avatar(login)}<span class="name"><small>Connect as</small><b>@${esc(login)}</b></span></div>
+      ${post("/api/connect", "Connect this computer", "primary", { callback, state }).replace('class="btn primary"', 'class="btn primary wide"')}
+      <div class="fine">Not you? ${post("/api/signout", "Use another account", "quiet", { return: back })}</div>`
+    : `      <p>Oya Factory on this computer asked to use your account for 4G.</p>
+      ${signInButton(back)}
+      ${FINE}`;
+  return shell("Connect this computer", authCard("Connect this computer", `${inner}
+      <p class="fine">If the next page doesn’t open, Oya Factory was closed. Open it and sign in again.</p>`));
 }
 
 /** Something went wrong, said plainly, with where to go next. */
 export function failed(why: string): string {
-  return shell("Something went wrong", `    <h1>Something went wrong</h1>
-    <p class="lede" role="alert">${esc(why)}</p>
-    <p><a class="button" href="/account">Back to your account</a> · ${SUPPORT}</p>`);
+  return shell("Something went wrong", authCard("Something went wrong", `      <p class="alert" role="alert">${esc(why)}</p>
+      <a class="btn wide" href="/account">Back to your account</a>
+      <p class="fine">Still stuck? ${SUPPORT}</p>`));
 }

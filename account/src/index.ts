@@ -8,6 +8,7 @@ import * as stripe from "./stripe";
 import { entitled } from "./entitled";
 import { accountPage, connectPage, failed, failing, signedOutPage } from "./pages";
 import { signedIn, signOut } from "./session";
+import { CSS } from "./style";
 import { BAD_GATEWAY, BAD_REQUEST, CONFLICT, FORBIDDEN, NOT_FOUND, TOO_MANY, UNAUTHORIZED, form, json, page, redirect, said, sameOrigin } from "./http";
 
 /** The only place a computer's sign-in may send its code: the loopback listener the gateway opens. */
@@ -46,6 +47,8 @@ function claimant(request: Request): string {
 const bearer = (request: Request) => (request.headers.get("authorization") ?? "").replace(/^Bearer /, "");
 
 const ROUTES: Record<string, Handler> = {
+  // The pages' own stylesheet: under /account so this Worker's route serves it.
+  "GET /account.css": async () => new Response(CSS, { headers: { "content-type": "text/css; charset=utf-8", "cache-control": "public, max-age=300" } }),
   "GET /account": async (request, env) => {
     const who = await account(request, env);
     if (!who) return page(signedOutPage());
