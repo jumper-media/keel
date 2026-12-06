@@ -584,4 +584,35 @@ mod tests {
         streams().locked().remove(&7);
         drivers().locked().remove("leased-lane");
     }
+
+    /// The agent's call checks the lease before it waits for the tab; a lease granted during
+    /// that wait must still stop it, or it types into the page the person just took.
+    #[tokio::test]
+    async fn a_lease_taken_while_the_agent_waits_still_stops_it() {
+        let lane = "raced-lane";
+        let binding = std::sync::Arc::new(bindings::Binding {
+            id: "b".into(),
+            lane: lane.into(),
+            session: Default::default(),
+            project: "/nowhere".into(),
+            provider: "codex".into(),
+            page: Default::default(),
+            references: Default::default(),
+        });
+        let tab = binding.page.lock().await;
+        let call = tokio::spawn(bindings::agent(binding.clone(), Op::Read));
+        tokio::task::yield_now().await;
+        streams().locked().insert(55, lane.into());
+        drivers().locked().insert(
+            lane.into(),
+            Driver {
+                stream: 55,
+                last: std::time::Instant::now(),
+            },
+        );
+        drop(tab);
+        assert_eq!(call.await.unwrap().unwrap_err(), DRIVEN);
+        drivers().locked().remove(lane);
+        streams().locked().remove(&55);
+    }
 }

@@ -142,12 +142,27 @@ pub(super) async fn local_keys(binding: Arc<Binding>, keys: Vec<String>) -> Resu
 /// How long a call waits for the one before it in the same tab.
 const PAGE_WAIT: std::time::Duration = std::time::Duration::from_secs(3);
 
+/// An op the person's own hand sends: the phone watching or driving the page.
 pub(super) async fn local(binding: Arc<Binding>, op: Op) -> Result<super::Output, String> {
+    run(binding, op, false).await
+}
+
+/// An op the agent sends. Whether the person has taken the browser is asked again once the tab
+/// is this call's: the call may have waited behind another, and a lease granted during that wait
+/// must still keep the agent's hand off a page the person is typing a password into.
+pub(super) async fn agent(binding: Arc<Binding>, op: Op) -> Result<super::Output, String> {
+    run(binding, op, true).await
+}
+
+async fn run(binding: Arc<Binding>, op: Op, agent: bool) -> Result<super::Output, String> {
     // Waits its turn briefly rather than failing at once: a phone watching the page takes a
     // picture every second, and the agent's call landing on one must not be refused for it.
     let mut page = tokio::time::timeout(PAGE_WAIT, binding.page.lock())
         .await
         .map_err(|_| "Another browser operation is still pending in this session.")?;
+    if agent && super::drive::driven(&binding.lane) {
+        return Err(super::drive::DRIVEN.into());
+    }
     if !page.connected() {
         let project = binding.project.clone();
         let connection = crate::serve::in_blocking(move || {

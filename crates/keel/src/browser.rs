@@ -306,8 +306,12 @@ pub async fn call(
         .as_ref()
         .map(|bound| bound.references.locked().begin(backend, &op))
         .transpose()?;
-    let answer = if backend == preference::Backend::LocalOya {
-        bindings::local(bound.clone().ok_or("No browser binding")?, op).await
+    // Asked again: choosing a browser can wait on a card for minutes, and the person may have
+    // taken the page in that time.
+    let answer = if drive::driven(lane) {
+        Err(drive::DRIVEN.into())
+    } else if backend == preference::Backend::LocalOya {
+        bindings::agent(bound.clone().ok_or("No browser binding")?, op).await
     } else {
         embedded(lane, op).await
     };
