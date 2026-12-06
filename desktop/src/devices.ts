@@ -13,7 +13,7 @@ export type Reach = "off" | "relay" | "tailscale" | "lan";
 /** `relay`: paired through 4G, and so unreachable on Wi-Fi or Tailscale; the reverse when false. */
 /** `confirm`: paired through 4G and not yet confirmed here; the code to compare with the phone's. */
 export interface Device { id: string; name: string; issued: string; relay?: boolean; confirm?: string | null }
-/** The Oya account 4G is paid through. `error` is why the last sign-in ended without one. */
+/** The Oya Factory account 4G is paid through. `error` is why the last sign-in ended without one. */
 export interface Account { state: "signed-out" | "signing-in" | "signed-in"; email?: string | null; error?: "timed-out" | "mismatch" | "failed" | "keychain" | null }
 /** The connection out to the relay. `reason` says why it refused: `no-plan`, `signed-out`, or `unchecked` when the plan could not be asked about. */
 export interface RelayState { state: "idle" | "connecting" | "connected" | "reconnecting" | "refused"; reason?: string | null }
@@ -50,7 +50,7 @@ export interface DevicesActions {
   revoke(device: Device): void;
   /** The person compared the two codes: this is their phone. */
   confirm(device: Device): void;
-  /** Open oyabrowser.com in the person's browser to sign in; the view says how it went. */
+  /** Open oyafactory.com in the person's browser to sign in with GitHub; the view says how it went. */
   signIn(): void;
   cancelSignIn(): void;
   /** Forget the account on this computer. Paired phones stay paired. */
@@ -61,7 +61,7 @@ export interface DevicesActions {
 }
 
 /** Where a plan is bought or changed. */
-export const BILLING = "https://oyabrowser.com/dashboard/billing";
+export const BILLING = "https://oyafactory.com/account";
 
 /** What the account row can offer. */
 export type AccountAction = "sign-in" | "cancel" | "sign-out" | "billing" | "check";
@@ -69,7 +69,7 @@ export interface AccountLine { text: string; tone: "muted" | "warn" | "error"; a
 
 const SIGN_IN_FAILED: Record<NonNullable<Account["error"]>, string> = {
   "timed-out": "Sign-in wasn’t finished in 5 minutes. Nothing changed.",
-  mismatch: "Sign-in failed: the reply from oyabrowser.com didn’t match this request. Try again.",
+  mismatch: "Sign-in failed: the reply from oyafactory.com didn’t match this request. Try again.",
   failed: "Sign-in failed. Check this computer’s internet connection and try again.",
   keychain: "Signed in, but this computer has no keychain to keep the key in, so nothing was saved. Install a secret service (GNOME Keyring or KWallet), then sign in again.",
 };
@@ -82,18 +82,18 @@ export function accountLine(view: GatewayView): AccountLine | undefined {
   if (account.state === "signing-in") return { tone: "muted", text: "Waiting for you to sign in in your browser…", actions: ["cancel"] };
   if (account.state === "signed-out") {
     if (account.error) return { tone: "error", text: SIGN_IN_FAILED[account.error], actions: ["sign-in"] };
-    return { tone: "warn", text: `Sign in to Oya to use 4G.${view.devices.some((d) => d.relay) ? " Paired phones can’t connect until you do." : ""}`, actions: ["sign-in"] };
+    return { tone: "warn", text: `Sign in with GitHub to use 4G. It’s $25 a month; Wi-Fi and Tailscale stay free.${view.devices.some((d) => d.relay) ? " Paired phones can’t connect until you do." : ""}`, actions: ["sign-in"] };
   }
-  const who = account.email ?? "this Oya account";
+  const who = account.email ?? "this account";
   const refused = view.reach === "relay" && view.relay?.state === "refused" ? view.relay.reason : undefined;
-  // The relay would not take the key: it was replaced or removed on oyabrowser.com.
-  if (refused === "signed-out") return { tone: "warn", text: "This computer was signed out of Oya. Sign in again to use 4G. Paired phones stay paired.", actions: ["sign-in"] };
-  if (refused === "unchecked") return { tone: "warn", text: "Couldn’t check your plan: oyabrowser.com didn’t answer. Trying again…", actions: ["check", "sign-out"] };
-  if (refused) return { tone: "warn", text: `4G is paused: ${who} isn’t on a paid plan. Paired phones can’t connect.`, actions: ["billing", "check", "sign-out"] };
+  // The relay would not take the key: it was removed on oyafactory.com.
+  if (refused === "signed-out") return { tone: "warn", text: "This computer was signed out of Oya Factory. Sign in again to use 4G. Paired phones stay paired.", actions: ["sign-in"] };
+  if (refused === "unchecked") return { tone: "warn", text: "Couldn’t check your plan: oyafactory.com didn’t answer. Trying again…", actions: ["check", "sign-out"] };
+  if (refused) return { tone: "warn", text: `4G is paused: ${who} has no 4G plan. Paired phones can’t connect.`, actions: ["billing", "check", "sign-out"] };
   return { tone: "muted", text: `Signed in as ${who}.`, actions: ["sign-out"] };
 }
 
-/** Whether a pairing code could be redeemed by nobody: 4G with no account, or no paid plan. */
+/** Whether a pairing code could be redeemed by nobody: 4G with no account, or no 4G plan. */
 export function cannotPair(view: GatewayView): boolean {
   if (view.reach !== "relay" || !view.account) return false;
   const reason = view.relay?.state === "refused" ? view.relay.reason : undefined;
@@ -118,7 +118,7 @@ export function relayLine(view: GatewayView): { text: string; warn?: boolean } |
   const { state, reason } = view.relay;
   // The account row says these, with what to do about them.
   if (view.account && (state === "refused" || view.account.state !== "signed-in")) return undefined;
-  if (state === "refused") return { warn: true, text: reason === "signed-out" ? "Sign in to Oya to use 4G." : "4G is paused: this Oya account isn’t on a paid plan. Paired phones can’t connect." };
+  if (state === "refused") return { warn: true, text: reason === "signed-out" ? "Sign in with GitHub to use 4G." : "4G is paused: this account has no 4G plan. Paired phones can’t connect." };
   if (state === "reconnecting") return { warn: true, text: "Can’t reach Oya. Reconnecting… Paired phones can’t connect until it’s back." };
   if (state === "connecting") return { text: "Connecting to Oya…" };
   if (state === "connected") return { text: view.devices.length ? "Connected through Oya. This computer must be awake." : "Connected. Waiting for a phone." };

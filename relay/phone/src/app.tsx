@@ -200,11 +200,20 @@ function LeaveDemo() {
   );
 }
 
-/** A tapped notification opens its lane. */
+/** A tapped notification opens its lane. The app keeps the tap until the page takes it, so a
+ *  tap that launched the app — before this page was listening — opens the lane too; it used to
+ *  open the home screen. Taken, never just heard: the event and the launch both arrive for one
+ *  tap, and the lane must be opened once, not again the next time the app comes forward. */
 function openFromNotifications() {
-  void addPluginListener<{ project: string; lane: string }>("oya", "opened", ({ project, lane }) => {
-    location.hash = `#lane/${project}/${encodeURIComponent(lane)}`;
-  }).catch(() => undefined);
+  const take = () =>
+    void invoke<{ project?: string; lane?: string }>("plugin:oya|opened")
+      .then(({ project, lane }) => {
+        if (project && lane) location.hash = `#lane/${project}/${encodeURIComponent(lane)}`;
+      })
+      .catch(() => undefined);
+  take();
+  void addPluginListener("oya", "opened", take).catch(() => undefined);
+  document.addEventListener("visibilitychange", () => document.visibilityState === "visible" && take());
 }
 
 let probed = false;

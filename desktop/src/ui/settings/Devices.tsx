@@ -49,7 +49,7 @@ function Reachable({ view, state, actions }: { view: GatewayView; state: Devices
     <div className="browser-choice" role="radiogroup" aria-label="How phones reach this computer">
       {reaches.map(({ reach, title, detail }) => <label key={reach}>
         <input type="radio" name="phone-reach" checked={view.reach === reach} disabled={state.busy} onChange={() => actions.setReach(reach)} />{" "}
-        <strong>{title}</strong>{reach === "relay" && <> <small className="pill" title="Needs an Oya account on a paid plan">Premium</small></>}<span>{detail}</span>
+        <strong>{title}</strong>{reach === "relay" && <> <small className="pill" title="Needs the 4G plan, $25 a month">Premium</small></>}<span>{detail}</span>
       </label>)}
     </div>
     <AccountRow view={view} state={state} actions={actions} />
@@ -76,12 +76,12 @@ function Reachable({ view, state, actions }: { view: GatewayView; state: Devices
   </>;
 }
 
-/** The Oya account 4G is paid through: one sentence, and what can be done about it. */
+/** The Oya Factory account 4G is paid through: one sentence, and what can be done about it. */
 function AccountRow({ view, state, actions }: { view: GatewayView; state: DevicesState; actions: DevicesActions }) {
   const line = accountLine(view);
   if (!line) return null;
   const BUTTONS: Record<AccountAction, { label: string; run: () => void; className?: string }> = {
-    "sign-in": { label: "Sign in to Oya", run: actions.signIn, className: "primary" },
+    "sign-in": { label: "Sign in with GitHub", run: actions.signIn, className: "primary" },
     cancel: { label: "Cancel", run: actions.cancelSignIn },
     billing: { label: "Open billing", run: actions.openBilling },
     check: { label: "Check again", run: actions.checkPlan },

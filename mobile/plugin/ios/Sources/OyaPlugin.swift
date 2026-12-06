@@ -10,6 +10,11 @@ import WebKit
 /// The token or the failure, waited on by `register`.
 private var waiting: [Invoke] = []
 
+/// The lane of the notification that was tapped and not yet taken by the page. A tap that
+/// launches the app arrives before the page has started listening, so the event alone was lost
+/// and the app opened on its home screen; the page takes this once it is ready (`opened`).
+private var tapped: [String: String]?
+
 class OyaPlugin: Plugin, UNUserNotificationCenterDelegate {
   static var shared: OyaPlugin?
 
@@ -84,9 +89,17 @@ class OyaPlugin: Plugin, UNUserNotificationCenterDelegate {
   ) {
     let info = response.notification.request.content.userInfo
     if let project = info["project"] as? String, let lane = info["lane"] as? String {
+      tapped = ["project": project, "lane": lane]
       trigger("opened", data: ["project": project, "lane": lane])
     }
     completionHandler()
+  }
+
+  /// The tapped notification's lane, once: `{project, lane}`, or nothing when none is waiting.
+  @objc public func opened(_ invoke: Invoke) {
+    let taken = tapped
+    tapped = nil
+    invoke.resolve(taken ?? [:])
   }
 
   /// Give the app delegate the two methods Apple calls with the device token.

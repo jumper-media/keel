@@ -307,6 +307,18 @@
           "markdownDescription": "Denies the clear command without any pre-configured scope."
         },
         {
+          "description": "Enables the opened command without any pre-configured scope.",
+          "type": "string",
+          "const": "allow-opened",
+          "markdownDescription": "Enables the opened command without any pre-configured scope."
+        },
+        {
+          "description": "Denies the opened command without any pre-configured scope.",
+          "type": "string",
+          "const": "deny-opened",
+          "markdownDescription": "Denies the opened command without any pre-configured scope."
+        },
+        {
           "description": "Enables the register command without any pre-configured scope.",
           "type": "string",
           "const": "allow-register",
@@ -319,10 +331,10 @@
           "markdownDescription": "Denies the register command without any pre-configured scope."
         },
         {
-          "description": "Register for notifications and clear a lane's.\n#### This default permission set includes:\n\n- `allow-register`\n- `allow-clear`",
+          "description": "Register for notifications, clear a lane's, and read which one was tapped.\n#### This default permission set includes:\n\n- `allow-register`\n- `allow-clear`\n- `allow-opened`",
           "type": "string",
           "const": "default",
-          "markdownDescription": "Register for notifications and clear a lane's.\n#### This default permission set includes:\n\n- `allow-register`\n- `allow-clear`"
+          "markdownDescription": "Register for notifications, clear a lane's, and read which one was tapped.\n#### This default permission set includes:\n\n- `allow-register`\n- `allow-clear`\n- `allow-opened`"
         }
       ]
     }

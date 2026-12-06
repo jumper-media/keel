@@ -1,20 +1,20 @@
-//! The Oya account this computer is signed in to, which is what "4G" is paid for through.
+//! The Oya Factory account this computer is signed in to, which is what "4G" is paid for through.
 //!
-//! The relay decides whether a computer may use it by asking oyabrowser.com what plan its
-//! account is on, so the gateway has to hold that account's key and present it. Signing in is
-//! the flow Oya Browser already uses, unchanged on the server: this listens on loopback, the
-//! person signs in at oyabrowser.com in their own browser, the dashboard sends the browser
-//! back here with a one-use code, and the code is exchanged for the key.
+//! The relay decides whether a computer may use it by asking the account's server what plan it
+//! is on, so the gateway holds a key for that account and presents it. Signing in: this listens
+//! on loopback, the person signs in at oyafactory.com with GitHub in their own browser and
+//! presses Connect, the browser comes back here with a one-use code, and the code is exchanged
+//! for a token (`oyf_…`) that is good for asking the plan and nothing else.
 //!
-//! The key is the account's own API key: it can do whatever the account can. So it is kept in
-//! the system keychain and nowhere else — never `state.json`, never a log — and a machine with
-//! no keychain is told so instead of getting a file. Signing out forgets the key here; it does
-//! not revoke it, which only oyabrowser.com can.
+//! The token is still a credential, so it is kept in the system keychain and nowhere else —
+//! never `state.json`, never a log — and a machine with no keychain is told so instead of getting
+//! a file. Signing out forgets it here and asks oyafactory.com to revoke it. A key from the older
+//! oyabrowser.com sign-in, kept from before, still loads and is still presented: the relay sends
+//! each kind to its own server.
 //!
 //! Here and not in the shell because the gateway is what dials the relay, already has the
 //! keychain, a browser opener and an HTTP client, and outlives the Settings window: a sign-in
 //! under way is not lost by closing it.
-
 use crate::{lock::Locked, serve::in_blocking};
 use axum::{
     Router,
@@ -34,14 +34,14 @@ use std::{
 use tokio::sync::{oneshot, watch};
 
 /// Where accounts live.
-const OYA: &str = "https://oyabrowser.com";
-/// How long a sign-in may take: the dashboard's own limit for sending the browser back.
+const OYA: &str = "https://oyafactory.com";
+/// How long a sign-in may take: the account service's own limit for a one-use code.
 pub const SIGN_IN: Duration = Duration::from_secs(300);
-/// How long oyabrowser.com has to answer one request.
+/// How long oyafactory.com has to answer one request.
 const ASK: Duration = Duration::from_secs(10);
-/// The one path the dashboard will send a browser back to (`desktop-return.ts` there).
+/// The one path the account service will send a browser back to (`account/src/index.ts`, LOOPBACK).
 const CALLBACK: &str = "/oya-desktop/callback";
-/// The dashboard takes a state of exactly this many random bytes, as hex.
+/// The account service takes a state of exactly this many random bytes, as hex.
 const STATE_BYTES: usize = 32;
 const SERVICE: &str = "ai.oya.keel";
 const ENTRY: &str = "oya-account";
@@ -70,7 +70,12 @@ impl Shown {
     fn of(stored: &Stored) -> Self {
         Self {
             state: "signed-in",
-            email: stored.email.clone(),
+            // "@login" for an Oya Factory account, the address for an older Oya Browser one.
+            email: stored
+                .login
+                .as_ref()
+                .map(|login| format!("@{login}"))
+                .or_else(|| stored.email.clone()),
             error: None,
         }
     }
@@ -80,7 +85,12 @@ impl Shown {
 #[derive(Clone, Serialize, Deserialize)]
 struct Stored {
     key: String,
+    /// What an oyabrowser.com sign-in showed beside "Signed in as". Kept so an older key still reads.
+    #[serde(default)]
     email: Option<String>,
+    /// The GitHub login an oyafactory.com sign-in is for.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    login: Option<String>,
 }
 
 /// The account, as the gateway holds it.
@@ -128,7 +138,11 @@ fn entry() -> Result<keyring::Entry, String> {
 
 fn read() -> Option<Stored> {
     if let Some(key) = seam("KEEL_ACCOUNT_KEY") {
-        return Some(Stored { key, email: None });
+        return Some(Stored {
+            key,
+            email: None,
+            login: None,
+        });
     }
     if in_memory() {
         return None;
@@ -255,10 +269,12 @@ impl Account {
         }
     }
 
-    /// Forget the key on this computer. It is not revoked: only oyabrowser.com can do that.
+    /// Forget the key on this computer, and ask oyafactory.com to revoke it.
     pub async fn sign_out(&self) {
         self.supersede();
-        *self.held.locked() = None;
+        if let Some(held) = self.held.locked().take() {
+            tokio::spawn(revoke(held.key));
+        }
         in_blocking(forget).await;
         self.key.send_replace(None);
         self.shown.send_replace(Shown::out(None));
@@ -278,7 +294,7 @@ fn same(a: &str, b: &str) -> bool {
     Sha256::digest(a.as_bytes()) == Sha256::digest(b.as_bytes())
 }
 
-/// The browser coming back from oyabrowser.com. Anything that is not exactly this sign-in's
+/// The browser coming back from oyafactory.com. Anything that is not exactly this sign-in's
 /// return is refused and leaves the sign-in waiting: a page that guesses the port must not be
 /// able to end it.
 async fn returned(
@@ -337,12 +353,8 @@ async fn attempt(
     let _serving = Serving(serving.abort_handle());
     let callback = format!("http://127.0.0.1:{port}{CALLBACK}");
     let url = reqwest::Url::parse_with_params(
-        &format!("{}/dashboard", base()),
-        [
-            ("connect", "desktop"),
-            ("callback", &callback),
-            ("state", &state),
-        ],
+        &format!("{}/account/connect", base()),
+        [("callback", &callback), ("state", &state)],
     )
     .map_err(|_| "failed")?;
     in_blocking(move || open(url.to_string())).await;
@@ -373,26 +385,27 @@ impl Drop for Serving {
 
 #[derive(Deserialize)]
 struct Claimed {
-    #[serde(rename = "apiKey")]
-    api_key: String,
+    token: String,
+    login: String,
 }
 
-#[derive(Deserialize)]
-struct Who {
-    email: Option<String>,
+/// What a login may be: GitHub's own rule, so nothing else is ever drawn as one.
+fn a_login(login: &str) -> bool {
+    !login.is_empty()
+        && login.len() <= 39
+        && login.chars().all(|c| c.is_ascii_alphanumeric() || c == '-')
 }
 
-/// Exchange the one-use code for the account's key, and ask whose it is.
+/// Exchange the one-use code for this computer's token, and the login it is for.
 async fn claim(code: &str) -> Result<Stored, &'static str> {
     let client = reqwest::Client::builder()
-        // An answer from anywhere else is not oyabrowser.com's answer.
+        // An answer from anywhere else is not oyafactory.com's answer.
         .redirect(reqwest::redirect::Policy::none())
         .timeout(ASK)
         .build()
         .map_err(|_| "failed")?;
-    let base = base();
     let claimed = client
-        .post(format!("{base}/api/pairing/claim"))
+        .post(format!("{}/api/connect/claim", base()))
         .json(&serde_json::json!({ "code": code }))
         .send()
         .await
@@ -400,27 +413,36 @@ async fn claim(code: &str) -> Result<Stored, &'static str> {
     if !claimed.status().is_success() {
         return Err("mismatch");
     }
-    let key = claimed
-        .json::<Claimed>()
-        .await
-        .map_err(|_| "failed")?
-        .api_key;
-    if key.is_empty() {
+    let Claimed { token, login } = claimed.json::<Claimed>().await.map_err(|_| "failed")?;
+    if token.is_empty() {
         return Err("failed");
     }
-    // The address is only for "Signed in as": not having it is not a failed sign-in.
-    let who = client
-        .get(format!("{base}/api/auth/whoami"))
-        .bearer_auth(&key)
+    Ok(Stored {
+        key: token,
+        email: None,
+        login: a_login(&login).then_some(login),
+    })
+}
+
+/// Ask oyafactory.com to revoke a token this computer is letting go of. Best effort and bounded:
+/// signing out has already happened here whatever it answers, and an older oyabrowser.com key
+/// is not this server's to revoke.
+async fn revoke(key: String) {
+    if !key.starts_with("oyf_") {
+        return;
+    }
+    let Ok(client) = reqwest::Client::builder()
+        .redirect(reqwest::redirect::Policy::none())
+        .timeout(ASK)
+        .build()
+    else {
+        return;
+    };
+    let _ = client
+        .delete(format!("{}/api/token", base()))
+        .bearer_auth(key)
         .send()
         .await;
-    let email = match who {
-        Ok(answer) if answer.status().is_success() => {
-            answer.json::<Who>().await.ok().and_then(|who| who.email)
-        }
-        _ => None,
-    };
-    Ok(Stored { key, email })
 }
 
 #[cfg(test)]
@@ -490,8 +512,7 @@ mod tests {
             .unwrap();
         let url = reqwest::Url::parse(&url).unwrap();
         let query: HashMap<_, _> = url.query_pairs().into_owned().collect();
-        assert_eq!(url.path(), "/dashboard");
-        assert_eq!(query["connect"], "desktop");
+        assert_eq!(url.path(), "/account/connect");
         assert_eq!(query["state"].len(), STATE_BYTES * 2);
         let callback = reqwest::Url::parse(&query["callback"]).unwrap();
         assert_eq!(callback.host_str(), Some("127.0.0.1"));
@@ -525,6 +546,7 @@ mod tests {
         account.signed_in(Stored {
             key: "k".into(),
             email: Some("mo@example.test".into()),
+            login: None,
         });
         account.sign_in(|_| {}).await;
         assert_eq!(account.shown().state, "signing-in");

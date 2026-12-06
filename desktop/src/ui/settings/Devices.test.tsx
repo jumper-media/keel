@@ -101,7 +101,7 @@ it("draws no 4G at all for a gateway with no relay: a release build today", () =
 
 it("offers 4G second, marked Premium, when the gateway has a relay", () => {
   const html = draw({ view: { ...closed, relay: { state: "idle" } } });
-  expect(html).toContain('<strong>4G</strong> <small class="pill" title="Needs an Oya account on a paid plan">Premium</small><span>Works on any network');
+  expect(html).toContain('<strong>4G</strong> <small class="pill" title="Needs the 4G plan, $25 a month">Premium</small><span>Works on any network');
   expect(html.indexOf("<strong>Off</strong>")).toBeLessThan(html.indexOf("<strong>4G</strong>"));
   expect(html.indexOf("<strong>4G</strong>")).toBeLessThan(html.indexOf("<strong>Tailscale</strong>"));
   expect(html).toContain("Choose 4G, Tailscale or This Wi-Fi first.");
@@ -114,8 +114,8 @@ it("says what the relay connection is doing, and warns only when it is not worki
   expect(on({ state: "connected" })?.text).toBe("Connected. Waiting for a phone.");
   expect(on({ state: "connected" }, [{ ...phone, relay: true }])?.text).toBe("Connected through Oya. This computer must be awake.");
   expect(on({ state: "reconnecting" })).toMatchObject({ warn: true });
-  expect(on({ state: "refused", reason: "no-plan" })?.text).toContain("isn’t on a paid plan");
-  expect(on({ state: "refused", reason: "signed-out" })?.text).toBe("Sign in to Oya to use 4G.");
+  expect(on({ state: "refused", reason: "no-plan" })?.text).toContain("has no 4G plan");
+  expect(on({ state: "refused", reason: "signed-out" })?.text).toBe("Sign in with GitHub to use 4G.");
   expect(relayLine({ ...closed, reach: "lan", relay: { state: "idle" } })).toBeUndefined();
 });
 
@@ -172,10 +172,10 @@ it("formats the code and the clock", () => {
 const on4g: GatewayView = { ...closed, reach: "relay", relay: { state: "idle" }, account: { state: "signed-out" } };
 
 it("asks for a sign-in on 4G, and says what it costs phones already paired", () => {
-  expect(accountLine(on4g)).toEqual({ tone: "warn", text: "Sign in to Oya to use 4G.", actions: ["sign-in"] });
-  expect(accountLine({ ...on4g, devices: [{ ...phone, relay: true }] })?.text).toBe("Sign in to Oya to use 4G. Paired phones can’t connect until you do.");
+  expect(accountLine(on4g)).toEqual({ tone: "warn", text: "Sign in with GitHub to use 4G. It’s $25 a month; Wi-Fi and Tailscale stay free.", actions: ["sign-in"] });
+  expect(accountLine({ ...on4g, devices: [{ ...phone, relay: true }] })?.text).toBe("Sign in with GitHub to use 4G. It’s $25 a month; Wi-Fi and Tailscale stay free. Paired phones can’t connect until you do.");
   const html = draw({ view: on4g });
-  expect(html).toContain('<button class="primary">Sign in to Oya</button>');
+  expect(html).toContain('<button class="primary">Sign in with GitHub</button>');
   // A code nobody could redeem is not offered, and Pair gives up being the primary action.
   expect(html).toMatch(/<button disabled="">Pair a phone<\/button>/);
 });
@@ -192,7 +192,7 @@ it("says a sign-in is waiting on the browser, and lets it be cancelled", () => {
   const html = draw({ view: { ...on4g, account: { state: "signing-in" } } });
   expect(html).toContain("Waiting for you to sign in in your browser…");
   expect(html).toContain(">Cancel</button>");
-  expect(html).not.toContain("Sign in to Oya</button>");
+  expect(html).not.toContain("Sign in with GitHub</button>");
 });
 
 it("gives each way a sign-in ends its own sentence", () => {
@@ -206,8 +206,8 @@ it("gives each way a sign-in ends its own sentence", () => {
 it("tells a plan that is not paid from one that could not be checked, and from a key that was removed", () => {
   const signedIn = { state: "signed-in", email: "mo@example.test" } as const;
   const refused = (reason: string) => ({ ...on4g, account: signedIn, relay: { state: "refused", reason } as const });
-  expect(accountLine(refused("no-plan"))).toEqual({ tone: "warn", text: "4G is paused: mo@example.test isn’t on a paid plan. Paired phones can’t connect.", actions: ["billing", "check", "sign-out"] });
-  expect(accountLine(refused("unchecked"))?.text).toBe("Couldn’t check your plan: oyabrowser.com didn’t answer. Trying again…");
+  expect(accountLine(refused("no-plan"))).toEqual({ tone: "warn", text: "4G is paused: mo@example.test has no 4G plan. Paired phones can’t connect.", actions: ["billing", "check", "sign-out"] });
+  expect(accountLine(refused("unchecked"))?.text).toBe("Couldn’t check your plan: oyafactory.com didn’t answer. Trying again…");
   expect(accountLine(refused("unchecked"))?.actions).toEqual(["check", "sign-out"]);
   expect(accountLine(refused("signed-out"))?.text).toContain("was signed out of Oya");
   // An outage is not a reason to stop someone pairing; a missing plan is.

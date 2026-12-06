@@ -1,11 +1,12 @@
 ## Default Permission
 
-Register for notifications and clear a lane's.
+Register for notifications, clear a lane's, and read which one was tapped.
 
 #### This default permission set includes the following:
 
 - `allow-register`
 - `allow-clear`
+- `allow-opened`
 
 ## Permission Table
 
@@ -38,6 +39,32 @@ Enables the clear command without any pre-configured scope.
 <td>
 
 Denies the clear command without any pre-configured scope.
+
+</td>
+</tr>
+
+<tr>
+<td>
+
+`oya:allow-opened`
+
+</td>
+<td>
+
+Enables the opened command without any pre-configured scope.
+
+</td>
+</tr>
+
+<tr>
+<td>
+
+`oya:deny-opened`
+
+</td>
+<td>
+
+Denies the opened command without any pre-configured scope.
 
 </td>
 </tr>

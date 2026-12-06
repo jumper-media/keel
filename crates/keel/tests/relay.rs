@@ -1107,33 +1107,31 @@ async fn with_nobody_signed_in_the_relay_is_told_once_and_nothing_is_relayed() {
     assert_eq!(relay.dials, 0, "relayed with nobody signed in");
 }
 
-/// A stand-in for oyabrowser.com that plays the person too: asked for the sign-in page, it sends
-/// "the browser" back to the app's callback with a code, then answers the claim and whoami.
+/// A stand-in for oyafactory.com that plays the person too: asked for the connect page, it sends
+/// "the browser" back to the app's callback with a code, then answers the claim.
 async fn oya(state_sent_back: Option<&'static str>) -> String {
     use axum::{
         Json, Router,
         extract::Query,
         routing::{get, post},
     };
-    let dashboard = move |Query(q): Query<HashMap<String, String>>| async move {
-        assert_eq!(q["connect"], "desktop");
+    let connect = move |Query(q): Query<HashMap<String, String>>| async move {
         let state = state_sent_back
             .map(str::to_string)
             .unwrap_or(q["state"].clone());
         let back = format!("{}?code=one-use-code&state={state}", q["callback"]);
         tokio::spawn(async move { reqwest::get(back).await.map(|r| r.status()) });
-        "signing you in"
+        "connecting this computer"
     };
     let claim = |Json(body): Json<serde_json::Value>| async move {
         assert_eq!(body["code"], "one-use-code");
-        Json(serde_json::json!({ "apiKey": "the-key-oya-issued-0123456789", "persona": {} }))
+        Json(
+            serde_json::json!({ "token": "oyf_the-token-oyafactory-issued-0123456789", "login": "person" }),
+        )
     };
-    let whoami =
-        || async { Json(serde_json::json!({ "email": "person@oya.test", "plan": "developer" })) };
     let app = Router::new()
-        .route("/dashboard", get(dashboard))
-        .route("/api/pairing/claim", post(claim))
-        .route("/api/auth/whoami", get(whoami));
+        .route("/account/connect", get(connect))
+        .route("/api/connect/claim", post(claim));
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let addr = listener.local_addr().unwrap();
     tokio::spawn(async move { axum::serve(listener, app).await });
@@ -1155,8 +1153,8 @@ async fn account_until(g: &Gateway, wanted: &str) -> serde_json::Value {
     }
 }
 
-/// Sign in as the app does it: the browser goes to oyabrowser.com and comes back, the code is
-/// exchanged, and from then on the relay is shown the key that was issued.
+/// Sign in as the app does it: the browser goes to oyafactory.com and comes back, the code is
+/// exchanged, and from then on the relay is shown the token that was issued.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn signing_in_through_the_browser_is_what_lets_the_relay_be_dialled() {
     let (state, addr) = relay().await;
@@ -1164,16 +1162,18 @@ async fn signing_in_through_the_browser_is_what_lets_the_relay_be_dialled() {
     let (status, body) = app(&g, "POST", "/api/account/sign-in".into(), "").await;
     assert_eq!(status, 200, "{body}");
     let account = account_until(&g, "signed-in").await;
-    assert_eq!(account["email"], "person@oya.test");
+    assert_eq!(account["email"], "@person");
     assert!(
-        !account.to_string().contains("the-key-oya-issued"),
+        !account.to_string().contains("the-token-oyafactory-issued"),
         "{account}"
     );
     begin(&g).await;
     let presented = state.lock().unwrap().accounts.clone();
     assert_eq!(
         presented,
-        [Some("the-key-oya-issued-0123456789".to_string())]
+        [Some(
+            "oyf_the-token-oyafactory-issued-0123456789".to_string()
+        )]
     );
 }
 

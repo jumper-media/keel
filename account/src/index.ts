@@ -79,8 +79,9 @@ const ROUTES: Record<string, Handler> = {
     if (!LOOPBACK.test(callback) || !STATE.test(state)) return said("Not a computer's sign-in.", BAD_REQUEST);
     const back = new URL(callback);
     back.searchParams.set("code", await accounts.newCode(_env, who.id));
+    // Exactly `code` and `state`: the desktop's listener refuses a return carrying anything else,
+    // and it learns the login from the claim.
     back.searchParams.set("state", state);
-    back.searchParams.set("login", who.login);
     return redirect(back.toString());
   }),
   "POST /api/connect/claim": async (request, env) => {
