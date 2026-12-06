@@ -96,9 +96,10 @@ export function worth(now: Pick<Current, "status" | "tx" | "renewal">): { status
   return { status: now.status === ACTIVE ? "active" : "ended", paid_until: now.tx.expiresDate ?? 0 };
 }
 
-/** Whether a sandbox purchase may count here: in production, only for the accounts listed in
- *  APPLE_SANDBOX_ACCOUNTS (for testing the purchase). Anyone can buy in TestFlight for free. */
-const sandboxAllowed = (env: Env, login: string) => (env.APPLE_SANDBOX_ACCOUNTS ?? "").split(",").map((l) => l.trim()).includes(login);
+/** Whether a sandbox purchase may count here: in production, only for the GitHub users listed in
+ *  APPLE_SANDBOX_GITHUB_IDS (for testing the purchase), by GitHub's numeric id, which no rename or
+ *  new owner of a login can take. Anyone can buy in TestFlight for free. */
+const sandboxAllowed = (env: Env, githubId: number) => (env.APPLE_SANDBOX_GITHUB_IDS ?? "").split(",").map((id) => id.trim()).includes(String(githubId));
 
 /** Read the subscription a transaction belongs to from Apple and record its current state on the account it was bought for. */
 export async function claim(env: Env, id: string): Promise<"recorded" | "ignored"> {
@@ -107,7 +108,7 @@ export async function claim(env: Env, id: string): Promise<"recorded" | "ignored
   if (!now || !tx || tx.bundleId !== env.APPLE_BUNDLE_ID || !tx.appAccountToken || !tx.originalTransactionId) return "ignored";
   const account = await byApple(env, tx.appAccountToken);
   if (!account) return "ignored";
-  if (now.environment !== "Production" && !sandboxAllowed(env, account.login)) return "ignored";
+  if (now.environment !== "Production" && !sandboxAllowed(env, account.github_id)) return "ignored";
   await record(env, { source: "apple", ref: tx.originalTransactionId, account_id: account.id, ...worth(now) });
   return "recorded";
 }
