@@ -254,6 +254,23 @@ test("a terminal lane follows its transcript as a reader, from the start on ever
   await far.until(() => !state().open!.view.running);
 });
 
+test("a message typed into a busy terminal lane is listed as sent until its turn ends", async () => {
+  const { far, state, app } = await begin({ token: "tok", confirmed: true }, { lane: TERMINAL });
+  await far.until(() => state().projects);
+  app.open("p1", "lane-1");
+  await far.until(() => far.asked.some((a) => a.path.startsWith("/p/p1/api/session/tail")));
+  await far.push("/p/p1/api/session/tail", "turn", [{ turn: "u1", op: "open", prompt: "Fix the flaky test" }]);
+  await far.push("/p/p1/api/session/tail", "caught-up", 120);
+  await far.push("/p/p1/api/session/tail", "observation", { running: true });
+  await far.until(() => state().open?.view.running);
+  expect(await app.send("also lint")).toBe(true);
+  expect(state().open!.queued).toEqual([expect.objectContaining({ text: "also lint", handed: true })]);
+  await far.push("/p/p1/api/session/tail", "ended", "gone");
+  await far.until(() => state().open!.queued.length === 0);
+  // Handed over once: the end of the turn sends nothing again.
+  expect(far.asked.filter((a) => a.method === "POST")).toHaveLength(1);
+});
+
 test("a terminal lane is typed into on the computer's terminal, never sent a turn or stopped", async () => {
   const { far, state, app } = await begin({ token: "tok", confirmed: true }, { lane: TERMINAL });
   await far.until(() => state().projects);

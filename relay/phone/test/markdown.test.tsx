@@ -125,6 +125,15 @@ test("a project with a lane that needs the person or is working is listed above 
   expect(order).toEqual(["asks", "busy", "quiet", "still"]);
 });
 
+test("a lane at rest says how long ago it last moved, when the computer knows", async () => {
+  const { line } = await import("../src/home");
+  const lane = { id: "a", title: "a", agent: "", interface: "terminal", known: true, isolated: false, elsewhere: false, running: false };
+  expect(line(lane, "idle")).toBe("Terminal · idle");
+  expect(line({ ...lane, at: 1000 }, "idle", 1000 + 7200)).toBe("Terminal · 2h ago");
+  expect(line({ ...lane, interface: "chat", at: 1000 }, "idle", 1000 + 300)).toBe("Idle · 5m ago");
+  expect(line({ ...lane, at: 1000 }, "working", 5000)).toBe("Working…");
+});
+
 test("a terminal's emoji-drawn symbols become their plain forms, one for one", async () => {
   const { plain } = await import("../src/glyphs");
   expect(plain("\u23FA I read all four files")).toBe("\u25CF I read all four files");

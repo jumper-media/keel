@@ -28,6 +28,9 @@ class OyaPlugin: Plugin, UNUserNotificationCenterDelegate {
         return
       }
       DispatchQueue.main.async {
+        // Again here: at load the app may have had no delegate yet, and without these methods
+        // Apple's token goes nowhere and this call never answers.
+        self.addTokenMethods()
         waiting.append(invoke)
         UIApplication.shared.registerForRemoteNotifications()
       }
@@ -87,8 +90,10 @@ class OyaPlugin: Plugin, UNUserNotificationCenterDelegate {
   }
 
   /// Give the app delegate the two methods Apple calls with the device token.
+  private var added = false
   private func addTokenMethods() {
-    guard let delegate = UIApplication.shared.delegate else { return }
+    guard !added, let delegate = UIApplication.shared.delegate else { return }
+    added = true
     let type: AnyClass = object_getClass(delegate)!
     let got: @convention(block) (AnyObject, UIApplication, Data) -> Void = { _, _, token in OyaPlugin.gotToken(token) }
     let failed: @convention(block) (AnyObject, UIApplication, Error) -> Void = { _, _, error in OyaPlugin.noToken(error) }

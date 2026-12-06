@@ -284,6 +284,7 @@ async fn watch_sessions(state: Arc<AppState>) {
     // they are showing.
     let mut last: Option<Vec<keel_workspace::Session>> = None;
     let mut sent = tokio::time::Instant::now();
+    let mut endings = Endings::default();
     loop {
         if state.project_open() {
             let repo = state.repo();
@@ -333,6 +334,9 @@ async fn watch_sessions(state: Arc<AppState>) {
                     .filter(|s| s.provider == "claude")
                     .map(|s| (s.id.as_str(), s.cwd.as_deref(), s.live, s.busy)),
             );
+            for (lane, wt) in endings.settle(&state, std::time::Instant::now()) {
+                crate::notify::ended(Some(&lane), wt.as_deref());
+            }
             // A session writing its transcript changes its count and timestamp on every record,
             // so "the list differs" was true three times a second for as long as anything ran,
             // and every window redrew its sidebar each time. What a person reads off the list at
@@ -357,6 +361,62 @@ async fn watch_sessions(state: Arc<AppState>) {
             _ = sessions_poke().notified() => {}
             _ = tokio::time::sleep(std::time::Duration::from_secs(5)) => {}
         }
+    }
+}
+
+/// How long a terminal lane must stay at rest before its turn is said to have ended: an agent
+/// between two steps reads as idle for a moment, and a phone told "finished" then is told wrong.
+const ENDED_AFTER: std::time::Duration = std::time::Duration::from_secs(4);
+
+/// The terminal lanes that were busy, and since when each has been at rest: what tells a paired
+/// phone that a turn typed in a terminal ended. A chat turn says so itself where it ends
+/// (`chat.rs`); a terminal turn is the agent's own, and for a long time ended in silence on a
+/// phone, which is every lane of a person who works in terminals. Busy is the `term:<session>`
+/// claim, which is the one answer for every agent: the watcher above holds it for Claude, and a
+/// follower for Claude, Codex and Antigravity alike.
+#[derive(Default)]
+struct Endings {
+    busy: std::collections::HashMap<String, Option<String>>,
+    resting: std::collections::HashMap<String, (std::time::Instant, Option<String>)>,
+}
+
+impl Endings {
+    /// The lanes whose turn has ended and stayed ended, each with its checkout, said once.
+    fn settle(
+        &mut self,
+        state: &AppState,
+        now: std::time::Instant,
+    ) -> Vec<(String, Option<String>)> {
+        let busy = crate::lanes::watched()
+            .into_iter()
+            .filter(|(_, session, _)| state.has_turn(&format!("term:{session}")))
+            .map(|(lane, _, wt)| (lane, wt))
+            .collect();
+        self.pass(busy, now)
+    }
+
+    fn pass(
+        &mut self,
+        busy: std::collections::HashMap<String, Option<String>>,
+        now: std::time::Instant,
+    ) -> Vec<(String, Option<String>)> {
+        for (lane, wt) in std::mem::take(&mut self.busy) {
+            if !busy.contains_key(&lane) {
+                self.resting.entry(lane).or_insert((now, wt));
+            }
+        }
+        self.resting.retain(|lane, _| !busy.contains_key(lane));
+        self.busy = busy;
+        let ended: Vec<String> = self
+            .resting
+            .iter()
+            .filter(|(_, (since, _))| now.duration_since(*since) >= ENDED_AFTER)
+            .map(|(lane, _)| lane.clone())
+            .collect();
+        ended
+            .into_iter()
+            .filter_map(|lane| self.resting.remove(&lane).map(|(_, wt)| (lane, wt)))
+            .collect()
     }
 }
 
@@ -982,6 +1042,31 @@ mod tests {
         assert_eq!(
             serde_json::to_string(&e).unwrap(),
             r#"{"seq":3,"kind":"dev.changed","wt":null}"#
+        );
+    }
+
+    /// A terminal lane's turn is said to have ended once, after it has stayed at rest; a lane
+    /// that only paused between two steps is never said to have finished.
+    #[test]
+    fn a_terminal_turn_ends_once_and_only_after_it_stays_at_rest() {
+        let busy = |lanes: &[&str]| lanes.iter().map(|l| (l.to_string(), None)).collect();
+        let start = std::time::Instant::now();
+        let at = |seconds: u64| start + std::time::Duration::from_secs(seconds);
+        let mut endings = Endings::default();
+        assert!(endings.pass(busy(&["a", "b"]), at(0)).is_empty());
+        // Both go quiet; `b` picks up again before the wait is over.
+        assert!(endings.pass(busy(&[]), at(1)).is_empty());
+        assert!(endings.pass(busy(&["b"]), at(2)).is_empty());
+        assert_eq!(
+            endings.pass(busy(&["b"]), at(6)),
+            vec![("a".to_string(), None)]
+        );
+        assert!(endings.pass(busy(&["b"]), at(20)).is_empty(), "said twice");
+        // A lane that was never seen busy has nothing to end.
+        assert!(endings.pass(busy(&[]), at(21)).is_empty());
+        assert_eq!(
+            endings.pass(busy(&[]), at(30)),
+            vec![("b".to_string(), None)]
         );
     }
 }

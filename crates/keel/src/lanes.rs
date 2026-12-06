@@ -85,11 +85,77 @@ pub struct Listed {
     running: bool,
     /// The lane's agent has a browser, so there may be a page to watch (`/api/browser/watch`).
     browser: bool,
+    /// When the lane's conversation was last written, in seconds since the epoch: a list says
+    /// how long ago each lane last moved. Absent for a lane with no conversation yet.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    at: Option<u64>,
+}
+
+/// Where each conversation's transcript is, found once: finding one walks an agent's session
+/// folders, and the list is read every few seconds; the time is then one `stat`.
+fn located() -> &'static Mutex<std::collections::HashMap<String, camino::Utf8PathBuf>> {
+    static FOUND: OnceLock<Mutex<std::collections::HashMap<String, camino::Utf8PathBuf>>> =
+        OnceLock::new();
+    FOUND.get_or_init(Default::default)
+}
+
+/// When `lane`'s transcript was last written. One place answers per agent
+/// (`keel_workspace::Follows::locate`); OpenCode keeps every session in one database, whose
+/// time says nothing about one lane, so it has none.
+fn last_written(dir: &camino::Utf8Path, lane: &Lane) -> Option<u64> {
+    let session = lane.session.as_deref().filter(|_| lane.known)?;
+    let agent = keel_workspace::Follows::from_query(
+        Some(&lane.agent)
+            .filter(|a| !a.is_empty())
+            .map(String::as_str),
+    )
+    .ok()?;
+    if agent == keel_workspace::Follows::OpenCode {
+        return None;
+    }
+    let key = format!("{}\n{session}", lane.agent);
+    let known = located().locked().get(&key).cloned();
+    let path = match known {
+        Some(path) => path,
+        None => {
+            let path = agent.locate(dir, session)?.path().to_owned();
+            located().locked().insert(key, path.clone());
+            path
+        }
+    };
+    let written = std::fs::metadata(path).ok()?.modified().ok()?;
+    Some(
+        written
+            .duration_since(std::time::UNIX_EPOCH)
+            .ok()?
+            .as_secs(),
+    )
 }
 
 fn published() -> &'static Mutex<Vec<Lane>> {
     static LANES: OnceLock<Mutex<Vec<Lane>>> = OnceLock::new();
     LANES.get_or_init(Default::default)
+}
+
+/// The lanes whose conversation runs in a terminal or outside Keel, as (lane, session, checkout):
+/// the ones whose turns the daemon does not run, and so learns the end of only by watching.
+pub(crate) fn watched() -> Vec<(String, String, Option<String>)> {
+    published()
+        .locked()
+        .iter()
+        .filter(|lane| lane.interface == "terminal" || lane.elsewhere)
+        .filter_map(|lane| Some((lane.id.clone(), lane.session.clone()?, lane.wt.clone())))
+        .collect()
+}
+
+/// What the window calls `lane`, for a notification that names it.
+pub(crate) fn title_of(lane: &str) -> Option<String> {
+    published()
+        .locked()
+        .iter()
+        .find(|l| l.id == lane)
+        .map(|l| l.title.clone())
+        .filter(|title| !title.trim().is_empty())
 }
 
 /// The window's lanes for this project, replacing what it said before.
@@ -114,12 +180,19 @@ pub async fn publish(Json(mut lanes): Json<Vec<Lane>>) -> Json<serde_json::Value
 
 /// The lanes a window has open, each with whether it is running.
 pub async fn list(State(state): State<Arc<AppState>>) -> Json<Vec<Listed>> {
-    // no-blocking: two maps in memory.
     let lanes = published().locked().clone();
-    Json(lanes.into_iter().map(|lane| listed(&state, lane)).collect())
+    // A `stat` per lane, and a walk of session folders the first time one is seen.
+    crate::serve::in_blocking(move || {
+        Json(lanes.into_iter().map(|lane| listed(&state, lane)).collect())
+    })
+    .await
 }
 
 fn listed(state: &AppState, lane: Lane) -> Listed {
+    let at = state
+        .checkout(lane.wt.as_deref())
+        .ok()
+        .and_then(|dir| last_written(&dir, &lane));
     let terminal = lane
         .session
         .as_ref()
@@ -127,6 +200,7 @@ fn listed(state: &AppState, lane: Lane) -> Listed {
     Listed {
         running: state.has_turn(&lane.id) || terminal,
         browser: crate::browser::drive::has_browser(&lane.id),
+        at,
         lane,
     }
 }
@@ -158,6 +232,39 @@ mod tests {
         assert!(
             list(State(state)).await.0.is_empty(),
             "a closed lane stayed"
+        );
+    }
+
+    /// A lane says when its conversation was last written, from the transcript's own time; a
+    /// lane with no conversation yet, or one whose agent keeps no file of its own, says nothing.
+    #[test]
+    fn a_lane_says_when_its_conversation_was_last_written() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = camino::Utf8PathBuf::from_path_buf(dir.path().join("t.jsonl")).unwrap();
+        std::fs::write(&file, "{}\n").unwrap();
+        let lane = |agent: &str, known: bool| Lane {
+            id: "l".into(),
+            agent: agent.into(),
+            session: Some("timed-session".into()),
+            known,
+            ..Lane::default()
+        };
+        located()
+            .locked()
+            .insert("codex\ntimed-session".into(), file.clone());
+        located()
+            .locked()
+            .insert("opencode\ntimed-session".into(), file.clone());
+        let now = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_secs();
+        let at = last_written("/nowhere".into(), &lane("codex", true)).expect("a time");
+        assert!(now.abs_diff(at) < 60, "{at} is not about {now}");
+        assert_eq!(last_written("/nowhere".into(), &lane("codex", false)), None);
+        assert_eq!(
+            last_written("/nowhere".into(), &lane("opencode", true)),
+            None
         );
     }
 }

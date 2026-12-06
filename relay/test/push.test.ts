@@ -2,7 +2,7 @@
 import { SELF } from "cloudflare:test";
 import { beforeEach, expect, it } from "vitest";
 import protocol from "../protocol.json";
-import { deliver, forgetTokens, readNotice, type Notice, type PushEnv } from "../src/push";
+import { deliver, forgetTokens, readNotice, words, type Notice, type PushEnv } from "../src/push";
 
 const pem = async (key: CryptoKey) => {
   const bytes = new Uint8Array((await crypto.subtle.exportKey("pkcs8", key)) as ArrayBuffer);
@@ -66,6 +66,16 @@ it("uses Apple's sandbox for a development build, and sends nothing a platform h
   const bare = services();
   expect(await deliver({}, notice([{ platform: "ios", token: "ab" }, { platform: "android", token: "x" }]), bare.send)).toEqual([]);
   expect(bare.sent).toHaveLength(0);
+});
+
+it("says which lane, in one plain line, and falls back when the computer named none", () => {
+  const to: Notice["to"] = [{ platform: "ios", token: "ab" }];
+  const read = readNotice({ ...notice(to), kind: "ended", name: "shop", title: `Fix the\ncheckout ${"x".repeat(200)}` })!;
+  expect(read.title!.startsWith("Fix the checkout x")).toBe(true);
+  expect([...read.title!]).toHaveLength(80);
+  expect(words(read)).toEqual({ title: "shop", body: `${read.title} finished` });
+  expect(words({ kind: "card", name: "shop", title: "Fix the checkout" }).body).toBe("Fix the checkout needs you");
+  expect(words(readNotice({ ...notice(to), title: 7, name: "  " })!)).toEqual({ title: "Oya Factory", body: "A lane needs you." });
 });
 
 it("reads a notice whole or not at all", () => {

@@ -40,6 +40,8 @@ export interface LaneInfo {
   mark?: { box: string; d: string };
   /** What drives the lane, by the name the computer gives it. */
   runs?: string;
+  /** When the lane's conversation was last written, in seconds since the epoch. */
+  at?: number;
   model?: string;
   effort?: string;
   running: boolean;
@@ -105,6 +107,9 @@ export interface Queued {
   id: string;
   text: string;
   attachments: Attached[];
+  /** Already handed to a terminal's own program, which holds it until its turn ends: shown so
+   *  the person sees it went, and neither sent again nor removable. */
+  handed?: true;
 }
 
 export interface State {
@@ -428,7 +433,9 @@ export function start(pairing: Pairing | "bad" | undefined, seams: Seams): Contr
       if (!view || id !== watching) return;
       lane({ view });
       if (view.running) sent = false;
-      const next = store.get().open?.queued[0];
+      // A terminal's program has taken what was handed to it once its turn is over.
+      if (!view.running && view.loaded && store.get().open?.queued.some((q) => q.handed)) queue(laneId, (waiting) => waiting.filter((q) => !q.handed));
+      const next = store.get().open?.queued.find((q) => !q.handed);
       // The turn ended (every way one can: done, stopped, failed): the next message goes.
       if (!next || view.running || !view.loaded || sent || store.get().open?.sending) return;
       sent = true;
@@ -515,7 +522,11 @@ export function start(pairing: Pairing | "bad" | undefined, seams: Seams): Contr
     const base = `/p/${open.project}/api/chat`;
     try {
       // A terminal's own program takes what is typed while it works, and queues it itself.
-      if (typed(l)) await calls.post(`/p/${open.project}/api/term/send`, { lane: open.lane, text, attachments });
+      if (typed(l)) {
+        await calls.post(`/p/${open.project}/api/term/send`, { lane: open.lane, text, attachments });
+        // The transcript shows it only when the program reads it, so until then it is listed here.
+        if (open.view.running) queue(open.lane, (waiting) => [...waiting, { id: `q${++queuedSoFar}`, text, attachments, handed: true }]);
+      }
       else {
         const session = open.view.session ?? (l.known ? l.session : undefined);
         const body = { id: (seams.uuid ?? uuid)(), lane: open.lane, prompt: text, attachments, mode: "acceptEdits", provider: l.agent, session, wt: l.wt, model: l.model, effort: l.effort, auto_commit: true };

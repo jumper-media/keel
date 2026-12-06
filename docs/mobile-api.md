@@ -96,7 +96,7 @@ The streams worth knowing:
 
 | Path | What it carries |
 | --- | --- |
-| `/api/lanes` | The lanes the desktop window has open in this project, each with `running`. The window publishes them; a project with no window open lists none. |
+| `/api/lanes` | The lanes the desktop window has open in this project, each with `running` and, once it has a conversation, `at`: when that was last written, in seconds since the epoch (never for OpenCode, which keeps one database for every session). The window publishes them; a project with no window open lists none. |
 | `/api/events` | What changed in the project (git, sessions, approvals, jobs). Coarse: read again on each. |
 | `/api/chat/events?lane=&after=<seq>` | One lane's turn, replayable from any sequence number. |
 | `/api/session/tail?id=<session>&agent=<agent>&ops=1&from=0&reader=1[&wt=]` | A terminal lane, or one running outside the app, followed from its transcript: the same `turn` ops plus `observation`, `fact` and `ended`. Only lanes published with `follows: true` have one. **Pass `reader=1`**: without it the stream is taken for the window's and runs the turn's checks and commit a second time. |

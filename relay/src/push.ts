@@ -2,9 +2,9 @@
 //
 // A computer asks (`POST /push/<r>`, with the same secret it dials with) when a card is waiting or
 // a chat turn ended, naming the phones to tell by their push tokens. The relay holds Apple's and
-// Google's keys, so it is the one that can send; it stores nothing, and what it sends is ids only:
-// the kind, the project's id and the lane's. The app turns those into words with the names it
-// last listed, so a project's or a lane's name never leaves the computer.
+// Google's keys, so it is the one that can send; it stores nothing. What it sends is the kind, the
+// project's and the lane's ids, and their names when the computer gave them, so a notification
+// says which lane finished or is waiting. Never what was said or run in it.
 import protocol from "../protocol.json";
 
 export interface PushEnv {
@@ -28,12 +28,28 @@ export interface Notice {
   kind: "card" | "ended";
   project: string;
   lane: string;
+  /** The project's name and the lane's title, as the computer shows them. */
+  name?: string;
+  title?: string;
   to: Recipient[];
 }
 
 /** What a phone shows when it has no names to put in: iOS shows these as sent. */
 const FALLBACK: Record<Notice["kind"], string> = { card: "A lane needs you.", ended: "A turn ended." };
 const ID = /^[A-Za-z0-9_.:-]{1,128}$/;
+/** The most of a name shown: one line of a notification. */
+const NAME = 80;
+/** A name as one line of plain text, or nothing: control characters out, cut to a line. */
+function named(value: unknown): string | undefined {
+  if (typeof value !== "string") return undefined;
+  const line = value.replace(/[\u0000-\u001f\u007f]+/g, " ").trim();
+  return line ? [...line].slice(0, NAME).join("") : undefined;
+}
+/** The notification's two lines: the project, then which lane and what happened to it. */
+export function words(notice: Pick<Notice, "kind" | "name" | "title">): { title: string; body: string } {
+  const body = !notice.title ? FALLBACK[notice.kind] : notice.kind === "card" ? `${notice.title} needs you` : `${notice.title} finished`;
+  return { title: notice.name ?? "Oya Factory", body };
+}
 const MS = 1000;
 /** Apple's and Google's tokens are good for an hour; asked again a few minutes before. */
 const TOKEN_FOR_MS = 50 * 60 * MS;
@@ -44,7 +60,7 @@ export function readNotice(value: unknown): Notice | undefined {
   if (!n || (n.kind !== "card" && n.kind !== "ended") || !ID.test(n.project ?? "") || !ID.test(n.lane ?? "")) return undefined;
   if (!Array.isArray(n.to) || n.to.length === 0 || n.to.length > protocol.max_phones) return undefined;
   const to = n.to.filter((r) => (r.platform === "ios" || r.platform === "android") && typeof r.token === "string" && /^[A-Za-z0-9:_-]{1,4096}$/.test(r.token));
-  return to.length === n.to.length ? { kind: n.kind, project: n.project!, lane: n.lane!, to } : undefined;
+  return to.length === n.to.length ? { kind: n.kind, project: n.project!, lane: n.lane!, name: named(n.name), title: named(n.title), to } : undefined;
 }
 
 const b64url = (bytes: ArrayBuffer | Uint8Array) =>
@@ -87,7 +103,7 @@ async function apple(env: PushEnv, notice: Notice, to: Recipient, send: typeof f
   );
   const host = to.sandbox ? "api.sandbox.push.apple.com" : "api.push.apple.com";
   const body = {
-    aps: { alert: { title: "Oya Factory", body: FALLBACK[notice.kind] }, sound: "default", "thread-id": notice.lane },
+    aps: { alert: words(notice), sound: "default", "thread-id": notice.lane },
     kind: notice.kind,
     project: notice.project,
     lane: notice.lane,

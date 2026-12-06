@@ -3,8 +3,8 @@
 //! Each open project's daemon says when a card is waiting or a chat turn ended (`notify.rs`, on
 //! its `/api/events`). The gateway follows every open project's events and, for each such notice,
 //! asks the relay to push to every paired phone that gave a push address (`pair::pushes`). The
-//! relay is the one that holds Apple's and Google's keys; it is told the kind, the project's id,
-//! the lane and the phones' tokens, and nothing that was said or run.
+//! relay is the one that holds Apple's and Google's keys; it is told the kind, the project's id
+//! and name, the lane's id and title and the phones' tokens, and nothing that was said or run.
 //!
 //! This is a one-shot request out to the relay per notice, separate from the 4G connection: it
 //! reaches phones paired on any reach, and opens nothing on this computer.
@@ -30,6 +30,9 @@ const AGAIN: Duration = Duration::from_secs(2);
 struct Notice {
     kind: String,
     lane: String,
+    /// What the window calls the lane, when it has named it.
+    #[serde(default)]
+    title: Option<String>,
 }
 
 /// What the relay is asked to send.
@@ -38,6 +41,11 @@ pub struct Ask<'a> {
     kind: &'a str,
     project: &'a str,
     lane: &'a str,
+    /// The project's and the lane's names, which the notification shows: "which lane" is what
+    /// makes one worth opening. Names only, never what was said in it.
+    name: &'a str,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    title: Option<&'a str>,
     to: Vec<pair::Push>,
 }
 
@@ -111,6 +119,8 @@ async fn notice(gateway: &Gateway, project: &Project, data: &str) {
         kind: &notice.kind,
         project: &project.id,
         lane: &notice.lane,
+        name: &project.name,
+        title: notice.title.as_deref(),
         to,
     };
     send(gateway, &ask).await;
@@ -184,14 +194,17 @@ pub fn track(gateway: &Gateway, projects: &[Project]) {
 mod tests {
     use super::*;
 
-    /// What leaves this computer for a push is the kind, the ids and the phones' tokens: never a
-    /// prompt, a path, a command or this computer's own token.
+    /// What leaves this computer for a push is the kind, the ids, the two names a notification
+    /// shows and the phones' tokens: never a prompt, a path, a command or this computer's own
+    /// token.
     #[test]
-    fn a_push_carries_ids_and_tokens_only() {
+    fn a_push_carries_ids_names_and_tokens_only() {
         let ask = Ask {
             kind: "card",
             project: "3f9a1c0be2d44a71aa",
             lane: "8b2f6c1e-5d0e-4f43-9a0e-2f1f5a8f1c11",
+            name: "shop",
+            title: Some("Fix the checkout"),
             to: vec![pair::Push {
                 platform: "ios".into(),
                 token: "ab".repeat(32),
@@ -201,7 +214,7 @@ mod tests {
         let body = serde_json::to_value(&ask).unwrap();
         let mut keys: Vec<_> = body.as_object().unwrap().keys().cloned().collect();
         keys.sort();
-        assert_eq!(keys, ["kind", "lane", "project", "to"]);
+        assert_eq!(keys, ["kind", "lane", "name", "project", "title", "to"]);
         assert_eq!(body["to"][0].as_object().unwrap().len(), 3);
     }
 

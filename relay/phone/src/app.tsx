@@ -3,7 +3,7 @@
 // app's native code (`native.ts`), and 4G through the relay the link named.
 import { AppTile, Icon, Spinner } from "./icons";
 import { render } from "preact";
-import { useState } from "preact/hooks";
+import { useEffect, useState } from "preact/hooks";
 import { start, type Controller } from "./controller";
 import { load, parseLink, RELAYS, save, type Pairing } from "./link";
 import { nativeFetch, pairWith } from "./native";
@@ -122,6 +122,10 @@ function Connecting() {
 }
 
 const ASKED = "oya-factory.notifications-asked";
+/** How long Apple has to hand over this phone's address before the phone says it did not. */
+const APPLE_WAIT_MS = 15000;
+/** What the app says when the phone's own setting refuses notifications (OyaPlugin.swift). */
+const NATIVE_OFF = "Notifications are off.";
 
 /** Asked once on the home screen, as a line rather than a sheet: whether to be told when a lane
  *  needs you. "denied" is the phone's own setting saying no, which only Settings can change. */
@@ -129,13 +133,32 @@ function Notifications({ app }: { app: Controller }) {
   const paired = useStore(app.store, (s) => s.pair.kind === "paired");
   const [now, setNow] = useState(() => localStorage.getItem(ASKED));
   const keep = (value: string) => (localStorage.setItem(ASKED, value), setNow(value));
+  // Each step that can fail says so: the phone refusing, Apple not answering, and the computer
+  // not taking the address were all the same silence, with the switch reading "on".
+  const [failed, setFailed] = useState<string>();
+  const register = async () => {
+    setFailed(undefined);
+    const late = new Promise<never>((_, no) => setTimeout(() => no(new Error("Apple didn’t answer.")), APPLE_WAIT_MS));
+    const push = await Promise.race([invoke<{ platform: string; token: string; sandbox: boolean }>("plugin:oya|register"), late]);
+    if (!(await app.notifyAt(push))) throw new Error("Your computer didn’t take this phone’s address.");
+  };
+  const refused = (why: unknown) => {
+    const said = why instanceof Error ? why.message : String(why);
+    if (said === NATIVE_OFF) keep("denied");
+    else setFailed(said);
+  };
   const turnOn = () => {
     keep("on");
-    void invoke<{ platform: string; token: string; sandbox: boolean }>("plugin:oya|register")
-      .then((push) => app.notifyAt(push))
-      .catch(() => keep("denied"));
+    void register().catch(refused);
   };
+  // Said again on every launch and every pairing: the computer keeps the address with the
+  // pairing, so a phone paired again had notifications "on" and a computer with nowhere to
+  // send them. Apple also changes the address over time.
+  useEffect(() => {
+    if (paired && now === "on") void register().catch(refused);
+  }, [paired]);
   if (!paired) return null;
+  if (failed && now === "on") return <p class="denied" role="alert">Notifications aren’t set up. {failed} <button class="link" onClick={turnOn}>Try Again</button></p>;
   if (now === null)
     return (
       <div class="notice">

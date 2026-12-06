@@ -58,8 +58,8 @@ function Waiting({ open, app }: { open: Open; app: Controller }) {
     <ul class="queued" aria-label="Queued messages">
       {open.queued.map((message, i) => (
         <li key={message.id}>
-          <span class="queued-text"><b>{i === 0 ? "Next" : "Then"}</b>{message.text || (message.attachments.length === 1 ? "Picture" : "Pictures")}</span>
-          <button aria-label="Remove from the queue" onClick={() => app.unqueue(message.id)}><Icon name="close" size={12} /></button>
+          <span class="queued-text"><b>{message.handed ? "Sent" : i === 0 ? "Next" : "Then"}</b>{message.text || (message.attachments.length === 1 ? "Picture" : "Pictures")}</span>
+          {!message.handed && <button aria-label="Remove from the queue" onClick={() => app.unqueue(message.id)}><Icon name="close" size={12} /></button>}
         </li>
       ))}
     </ul>

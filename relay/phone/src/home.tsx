@@ -2,6 +2,7 @@
 // lists under a large title, each row a status tile, the lane's name and what it is doing.
 import type { ComponentChildren } from "preact";
 import { useState } from "preact/hooks";
+import { ago } from "./changes";
 import { closedBecause, laneState, readOnly, type LaneInfo, type Project, type State } from "./controller";
 import { Icon, Mark, OyaMark, Spinner, type IconName } from "./icons";
 import { NOT_YET } from "./words";
@@ -25,9 +26,12 @@ function tag(lane: LaneInfo): string {
 }
 
 /** Under an open lane's title: what it is doing, and on a terminal lane at rest, that it is one. */
-function line(lane: LaneInfo, state: LaneState): string {
-  if (state !== "idle" || !readOnly(lane)) return STATE_LINE[state];
-  return `${lane.interface === "terminal" ? "Terminal" : "Outside Oya Factory"} · idle`;
+export function line(lane: LaneInfo, state: LaneState, now?: number): string {
+  if (state !== "idle") return STATE_LINE[state];
+  // At rest, how long ago it last moved says more than "idle" does.
+  const rest = lane.at ? ago(lane.at, now) : "idle";
+  if (!readOnly(lane)) return lane.at ? `Idle · ${rest}` : STATE_LINE.idle;
+  return `${lane.interface === "terminal" ? "Terminal" : "Outside Oya Factory"} · ${rest}`;
 }
 
 function LaneRow({ project, lane }: { project: Project; lane: LaneInfo }) {
