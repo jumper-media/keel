@@ -14,7 +14,8 @@ export type Reach = "off" | "relay" | "tailscale" | "lan";
 /** `confirm`: paired through 4G and not yet confirmed here; the code to compare with the phone's. */
 export interface Device { id: string; name: string; issued: string; relay?: boolean; confirm?: string | null }
 /** The Oya Factory account 4G is paid through. `error` is why the last sign-in ended without one. */
-export interface Account { state: "signed-out" | "signing-in" | "signed-in"; email?: string | null; error?: "timed-out" | "mismatch" | "failed" | "keychain" | null }
+export interface Account { state: "signed-out" | "signing-in" | "signed-in"; email?: string | null; error?: "timed-out" | "mismatch" | "failed" | "keychain" | null; legacy?: boolean }
+
 /** The connection out to the relay. `reason` says why it refused: `no-plan`, `signed-out`, or `unchecked` when the plan could not be asked about. */
 export interface RelayState { state: "idle" | "connecting" | "connected" | "reconnecting" | "refused"; reason?: string | null }
 /** The gateway's answer to every call: where it listens, why it cannot, and who is paired. */
@@ -85,6 +86,9 @@ export function accountLine(view: GatewayView): AccountLine | undefined {
     return { tone: "warn", text: `Sign in with GitHub to use 4G. It’s $25 a month; Wi-Fi and Tailscale stay free.${view.devices.some((d) => d.relay) ? " Paired phones can’t connect until you do." : ""}`, actions: ["sign-in"] };
   }
   const who = account.email ?? "this account";
+  // Signed in the older way, through oyabrowser.com, which stopped unlocking 4G at the cut-over
+  // (`relay/protocol.json`): said before the relay's refusal is, since it is the reason.
+  if (account.legacy) return { tone: "warn", text: "4G now needs an Oya Factory account. Sign in with GitHub to keep using it. Paired phones stay paired.", actions: ["sign-in", "sign-out"] };
   const refused = view.reach === "relay" && view.relay?.state === "refused" ? view.relay.reason : undefined;
   // The relay would not take the key: it was removed on oyafactory.com.
   if (refused === "signed-out") return { tone: "warn", text: "This computer was signed out of Oya Factory. Sign in again to use 4G. Paired phones stay paired.", actions: ["sign-in"] };

@@ -304,7 +304,7 @@ because a check in an open-source app is a check its reader can delete. **Oya Fa
 accounts of its own** (`account/`, a Worker on oyafactory.com's `/account`, `/auth` and `/api`,
 GitHub sign-in through the Supabase project oyabrowser.com uses, $25 a month through Stripe):
 a computer connected there holds an `oyf_` token good only for `GET /api/whoami`, and the relay
-sends every `oyf_` token to `FACTORY_API` and anything else to `OYA_API` until the cut-over.
+sends every `oyf_` token to `FACTORY_API`. The cut-over was 6 December 2026 (`relay/protocol.json`, `cutover`): since then any other key is told `signed-out` without oyabrowser.com being asked.
 Checkout stays off (`SELLING`) wherever a payment would not yet buy anything. What follows
 describes the older oyabrowser.com sign-in, which the desktop still uses until it ships the new one. The gateway signs in to
 the person's oyabrowser.com account with the flow Oya Browser uses, unchanged on that server

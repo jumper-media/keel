@@ -56,6 +56,9 @@ pub struct Shown {
     pub email: Option<String>,
     /// Why the last sign-in ended without one: `timed-out`, `mismatch`, `failed`, `keychain`.
     pub error: Option<&'static str>,
+    /// Signed in with a key from the older oyabrowser.com sign-in, which stops unlocking 4G at
+    /// the cut-over (`relay/protocol.json`): Settings says so, and to sign in again before then.
+    pub legacy: bool,
 }
 
 impl Shown {
@@ -64,6 +67,7 @@ impl Shown {
             state: "signed-out",
             email: None,
             error,
+            legacy: false,
         }
     }
 
@@ -77,6 +81,7 @@ impl Shown {
                 .map(|login| format!("@{login}"))
                 .or_else(|| stored.email.clone()),
             error: None,
+            legacy: !stored.key.starts_with("oyf_"),
         }
     }
 }

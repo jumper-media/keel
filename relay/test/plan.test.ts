@@ -1,7 +1,11 @@
 // The plan check: which accounts are relayed, what each refusal is called, and that a server
 // that cannot be asked is never mistaken for an account that may not.
 import { expect, it } from "vitest";
-import { entitled, type Env } from "../src/plan";
+import { entitled as check, type Env } from "../src/plan";
+
+/** Before the cut-over, when Oya Browser keys still unlocked 4G: the old path, pinned. */
+const BEFORE = () => Date.parse("2026-12-05T00:00:00Z");
+const entitled = (key: string | null, env: Env, ask?: typeof fetch, now = BEFORE) => check(key, env, ask, now);
 import config from "../wrangler.jsonc?raw";
 
 const env = { OYA_API: "https://oya.test" } as Env;
@@ -37,6 +41,17 @@ it("asks oyafactory.com about an Oya Factory token, and relays only its 4G plan"
   expect(await entitled("oyf_gone", both, answering(401).ask)).toEqual({ ok: false, reason: "signed-out" });
   expect(await entitled("oyf_abc", both, answering(503).ask)).toEqual({ ok: false, reason: "unchecked" });
   expect(await entitled("oyf_abc", env, ask)).toEqual({ ok: false, reason: "unchecked" });
+});
+
+it("stops asking about Oya Browser keys at the cut-over, and keeps relaying Oya Factory ones", async () => {
+  const both = { ...env, FACTORY_API: "https://factory.test" } as Env;
+  const before = () => Date.parse("2026-12-05T23:59:59Z");
+  const after = () => Date.parse("2026-12-06T00:00:00Z");
+  const paid = answering(200, { plan: "developer" });
+  expect(await entitled("old-key", both, paid.ask, before)).toEqual({ ok: true });
+  expect(await entitled("old-key", both, paid.ask, after)).toEqual({ ok: false, reason: "signed-out" });
+  expect(paid.asked).toHaveLength(1);
+  expect(await entitled("oyf_abc", both, answering(200, { plan: "4g" }).ask, after)).toEqual({ ok: true });
 });
 
 it("says no plan for a free account, a plan it does not know, and none at all", async () => {

@@ -17,7 +17,7 @@ async function identity() {
 
 /** `account` is the key of the Oya account the computer is signed in to; the test's stand-in
  *  for oyabrowser.com (`vitest.config.ts`) answers by what the key is called. */
-async function dial(path: string, secret?: string, account = "paid") {
+async function dial(path: string, secret?: string, account = "oyf_paid") {
   const headers: Record<string, string> = { Upgrade: "websocket" };
   if (secret) headers.Authorization = `Bearer ${secret}`;
   if (secret && account) headers[protocol.account_header] = account;
@@ -99,7 +99,7 @@ it("tells a phone that asks why its computer is not relayed, and forgets once it
   const { secret, id } = await identity();
   const asks = `/d/${id}?v=${protocol.version}`;
   // Refused for its plan: a phone that says it knows the reasons hears this one.
-  await next((await dial(`/c/${id}`, secret, "free")).socket!);
+  await next((await dial(`/c/${id}`, secret, "oyf_free")).socket!);
   expect(await next((await dial(asks)).socket!)).toMatchObject({ code: closes.refused, reason: "no-plan" });
   // A phone that does not say so hears what every phone always has.
   expect(await next((await dial(`/d/${id}`)).socket!)).toMatchObject({ code: closes.offline, reason: "offline" });
@@ -118,7 +118,7 @@ it("tells a phone a signed-out computer is signed out, from a dial that carried 
 
 it("keeps no reason for a rendezvous whose secret was never shown", async () => {
   const { id } = await identity();
-  expect((await dial(`/c/${id}`, "ab".repeat(32), "free")).status).toBe(403);
+  expect((await dial(`/c/${id}`, "ab".repeat(32), "oyf_free")).status).toBe(403);
   expect(await next((await dial(`/d/${id}?v=${protocol.version}`)).socket!)).toMatchObject({ code: closes.offline });
 });
 
@@ -204,7 +204,7 @@ it("serves the phone page uncached, able to run only its own files and talk only
 });
 
 it("refuses a computer by what its account is, in a close it can read", async () => {
-  for (const [account, reason] of [["free", "no-plan"], ["revoked", "signed-out"], ["down", "unchecked"], ["", "signed-out"]]) {
+  for (const [account, reason] of [["oyf_free", "no-plan"], ["oyf_revoked", "signed-out"], ["oyf_down", "unchecked"], ["", "signed-out"], ["an-oya-browser-key", "signed-out"]]) {
     const { secret, id } = await identity();
     const { socket } = await dial(`/c/${id}`, secret, account);
     expect(await next(socket!), account).toMatchObject({ code: closes.refused, reason });
@@ -213,13 +213,13 @@ it("refuses a computer by what its account is, in a close it can read", async ()
 
 it("closes a computer whose plan lapsed when it presents its key again, and keeps one it could not ask about", async () => {
   const lapsing = await identity();
-  const { socket } = await dial(`/c/${lapsing.id}`, lapsing.secret, "paid-then-free");
-  socket!.send(JSON.stringify({ account: "paid-then-free" }));
+  const { socket } = await dial(`/c/${lapsing.id}`, lapsing.secret, "oyf_paid-then-free");
+  socket!.send(JSON.stringify({ account: "oyf_paid-then-free" }));
   expect(await next(socket!)).toMatchObject({ code: closes.refused, reason: "no-plan" });
 
   const outage = await identity();
-  const kept = await dial(`/c/${outage.id}`, outage.secret, "paid-then-down");
-  kept.socket!.send(JSON.stringify({ account: "paid-then-down" }));
+  const kept = await dial(`/c/${outage.id}`, outage.secret, "oyf_paid-then-down");
+  kept.socket!.send(JSON.stringify({ account: "oyf_paid-then-down" }));
   // Still there: a phone can connect and is announced.
   const announced = next(kept.socket!);
   const phone = await dial(`/d/${outage.id}`);
@@ -235,8 +235,8 @@ it("never passes the account key to a phone", async () => {
   await announced;
   const heard: unknown[] = [];
   phone.socket!.addEventListener("message", (e) => heard.push(e.data));
-  computer.socket!.send(JSON.stringify({ account: "paid" }));
-  computer.socket!.send(JSON.stringify({ account: "paid" }));
+  computer.socket!.send(JSON.stringify({ account: "oyf_paid" }));
+  computer.socket!.send(JSON.stringify({ account: "oyf_paid" }));
   await new Promise((resolve) => setTimeout(resolve, 50));
   expect(heard).toEqual([]);
 });

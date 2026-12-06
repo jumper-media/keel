@@ -228,3 +228,10 @@ it("says who is signed in beside the connection, when all is well", () => {
   expect(html).toContain('<button class="link">Sign out</button>');
   expect(html).toContain('<button class="primary">Pair a phone</button>');
 });
+
+it("an account signed in through oyabrowser.com is told 4G moves on the cut-over day, and offered the new sign-in", () => {
+  const view = { version: 1, port: 7787, usual: 7787, reach: "relay" as const, listening: null, why: null, pending: false, relay: { state: "connected" as const }, devices: [] };
+  const line = accountLine({ ...view, account: { state: "signed-in", email: "mo@example.test", legacy: true } });
+  expect(line).toEqual({ tone: "warn", text: "4G now needs an Oya Factory account. Sign in with GitHub to keep using it. Paired phones stay paired.", actions: ["sign-in", "sign-out"] });
+  expect(accountLine({ ...view, account: { state: "signed-in", email: "@mo", legacy: false } })?.text).toBe("Signed in as @mo.");
+});

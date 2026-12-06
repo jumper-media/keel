@@ -39,6 +39,8 @@ export interface Env extends PushEnv {
 export type Reason = "signed-out" | "no-plan" | "unchecked";
 export type Entitlement = { ok: true } | { ok: false; reason: Reason };
 
+/** When Oya Browser plans stop unlocking 4G (`protocol.json`, `cutover`). */
+const CUTOVER = Date.parse(protocol.cutover);
 /** An Oya Factory account's token begins so (`account/src/accounts.ts`, TOKEN_PREFIX). */
 const FACTORY_PREFIX = "oyf_";
 /** What oyafactory.com calls the plan that includes 4G. */
@@ -52,12 +54,15 @@ const UNAUTHORIZED = 401;
 const refused = (reason: Reason): Entitlement => ({ ok: false, reason });
 
 /** Whether the account `key` belongs to may be relayed. Never throws, and logs nothing. */
-export async function entitled(key: string | null, env: Env, ask: typeof fetch = fetch): Promise<Entitlement> {
+export async function entitled(key: string | null, env: Env, ask: typeof fetch = fetch, now = Date.now): Promise<Entitlement> {
   if (env.PLAN_CHECK === "off" && !env.OYA_API && !env.FACTORY_API) return { ok: true };
   if (!key) return refused("signed-out");
   // Whose key it is says which server answers for it: an Oya Factory token is `oyf_…`, and
   // anything else is an Oya Browser account key from before Oya Factory had accounts.
   const factory = key.startsWith(FACTORY_PREFIX);
+  // From the cut-over, an Oya Browser key unlocks nothing and its server is not asked: the
+  // computer is told it is signed out, and Oya Factory 0.4.121 and later sign in at oyafactory.com.
+  if (!factory && now() >= CUTOVER) return refused("signed-out");
   const server = factory ? env.FACTORY_API : env.OYA_API;
   if (!server) return refused("unchecked");
   try {
