@@ -104,7 +104,7 @@ Claude Code, OpenAI Codex, Google Antigravity and OpenCode. Oya Factory drives t
 
 ### Is Oya Factory free?
 
-Yes. It is MIT licensed, with no account, no license key and no limit on agent steps.
+Yes. The desktop app is MIT licensed, with no account, no license key and no limit on agent steps, and the phone app is free on Wi-Fi and Tailscale. The one paid thing is the optional 4G plan, $25 a month, for reaching your computer from your phone anywhere: see Pricing.
 
 ### Which platforms does it run on?
 
@@ -178,7 +178,7 @@ One app, one workflow, on all three. Conductor is macOS only.
 
 ### Free and open source
 
-MIT licensed, no account and no paid tier. Read the code, change it, ship it.
+MIT licensed, no account, and the desktop app has no paid tier; the one paid thing is the optional 4G plan for the phone, $25 a month. Read the code, change it, ship it.
 
 ### Your checks run on every turn
 

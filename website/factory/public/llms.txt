@@ -2,7 +2,7 @@
 
 > Oya Factory is a free, open-source (MIT) desktop app for macOS, Windows and Linux that runs AI coding agents (Claude Code, OpenAI Codex, Google Antigravity and OpenCode) side by side on your own git repositories. Each task runs on its own branch and worktree, and every diff, command, approval and check result is shown as it happens.
 
-Oya Factory is made by Oya (https://oya.dev). It drives the agent CLIs you already have installed and signed in, so it uses your existing subscriptions. It needs no account, has no license key and no step limits.
+Oya Factory is made by Oya (https://oya.dev). It drives the agent CLIs you already have installed and signed in, so it uses your existing subscriptions. It needs no account, has no license key and no step limits. The one paid thing is optional: the 4G plan, $25 a month (https://oyafactory.com/pricing/), which lets the phone app reach the computer from anywhere.
 
 ## Pages
 
