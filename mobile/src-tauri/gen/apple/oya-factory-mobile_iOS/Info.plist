@@ -15,9 +15,9 @@
 	<key>CFBundlePackageType</key>
 	<string>APPL</string>
 	<key>CFBundleShortVersionString</key>
-	<string>0.4.120</string>
+	<string>0.4.121</string>
 	<key>CFBundleVersion</key>
-	<string>0.4.120.3</string>
+	<string>0.4.121.1</string>
 	<key>LSRequiresIPhoneOS</key>
 	<true/>
 	<key>NSCameraUsageDescription</key>
