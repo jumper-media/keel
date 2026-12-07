@@ -65,5 +65,22 @@ form.inline { display: inline; margin: 0; }
 .fine a { color: var(--dim); }
 .alert { color: #f2554a !important; }
 .sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
+.card h3 { margin: 26px 0 8px; font-size: 13px; font-weight: 600; text-transform: uppercase; letter-spacing: 0.06em; color: var(--dim); }
+.card h3:first-of-type { margin-top: 4px; }
+.list .what img { width: 32px; height: 32px; border-radius: 50%; }
+.checks label { cursor: pointer; }
+.checks input { width: 18px; height: 18px; accent-color: var(--lime); }
+.invite { margin-top: 18px; display: grid; gap: 8px; }
+.invite label { font-size: 14px; color: var(--dim); }
+.invite .row { display: flex; gap: 10px; }
+.invite input { flex: 1; min-width: 0; height: 46px; padding: 0 16px; border-radius: 12px; border: 0; font: 15px var(--font); color: var(--text); background: color-mix(in srgb, var(--paper) 6%, transparent); box-shadow: inset 0 0 0 1px var(--hairline); }
+.invite input:focus-visible { outline: 2px solid var(--lime); outline-offset: 2px; }
+.require { margin-top: 14px; font-size: 14px; color: var(--dim); }
+.require summary { cursor: pointer; color: var(--text); }
+.require p { margin: 10px 0 !important; }
+.links { margin: 0; padding-left: 18px; }
+.links a { color: var(--dim); }
+.code { font: 600 26px/1.2 ui-monospace, SFMono-Regular, Menlo, monospace; letter-spacing: 0.06em; color: var(--text) !important; padding: 14px 18px; border-radius: 12px; background: color-mix(in srgb, var(--paper) 6%, transparent); user-select: all; }
+.auth .howto { text-align: left; }
 @media (max-width: 520px) { .card { padding: 22px; border-radius: 16px; } .acct { margin-top: 28px; } .auth { margin-top: 48px; } .price b { font-size: 34px; } }
 `;

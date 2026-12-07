@@ -16,7 +16,7 @@
 //! Which listener a request arrived on is what decides its rules, not the peer's address: a
 //! request to this machine's own network address is still a request from the network.
 
-mod account;
+pub(crate) mod account;
 mod frame;
 mod page;
 mod proxy;
@@ -460,6 +460,8 @@ impl Gateway {
             .route("/api/account", delete(sign_out))
             .route("/api/account/sign-in", post(sign_in).delete(cancel_sign_in))
             .route("/api/account/check", post(check_account))
+            .route("/api/account/team", get(team))
+            .route("/api/account/team/join", post(join_team))
             .layer(axum::middleware::from_fn(local_guard))
             .layer(axum::middleware::from_fn(crate::serve::report_failures))
             .layer(axum::middleware::from_fn(crate::serve::cors))
@@ -1003,6 +1005,31 @@ async fn sign_out(State(gateway): State<Gateway>) -> Json<View> {
     // no-blocking: the keychain is written off the executor, inside `sign_out`.
     gateway.0.account.sign_out().await;
     Json(gateway.view().await)
+}
+
+/// `GET /api/account/team`: the teams the signed-in account is on, for Settings › Teams.
+async fn team(State(gateway): State<Gateway>) -> Json<serde_json::Value> {
+    // no-blocking: one bounded request to oyafactory.com, awaited.
+    let key = gateway.0.account.key().borrow().clone();
+    Json(account::teams(key).await)
+}
+
+#[derive(Deserialize)]
+struct Join {
+    code: String,
+}
+
+/// `POST /api/account/team/join {code}`: join a team with an invitation code.
+async fn join_team(
+    State(gateway): State<Gateway>,
+    Json(body): Json<Join>,
+) -> Result<Json<serde_json::Value>, (StatusCode, String)> {
+    // no-blocking: one bounded request to oyafactory.com, awaited.
+    let key = gateway.0.account.key().borrow().clone();
+    account::join(key, &body.code)
+        .await
+        .map(Json)
+        .map_err(|why| (StatusCode::UNPROCESSABLE_ENTITY, why))
 }
 
 /// `POST /api/account/check`: ask the relay about the plan again now, for a person who has just

@@ -18,7 +18,7 @@
     "dev": {
       "name": "oya-factory-account-dev",
       "workers_dev": true,
-      "vars": { "ORIGIN": "https://oya-factory-account-dev.mk-c73.workers.dev", "SELLING": "false", "APPLE_BUNDLE_ID": "ai.oya.factory.mobile", "APPLE_PRODUCT": "ai.oya.factory.4g.monthly", "SUPABASE_URL": "https://ygwwaxvkzejzzfqudlqn.supabase.co", "SUPABASE_PUBLISHABLE_KEY": "sb_publishable_Vjt_s59eZQp-KHZ6W35ftw_kucTTL1u" },
+      "vars": { "ORIGIN": "https://oya-factory-account-dev.mk-c73.workers.dev", "SELLING": "false", "GITHUB_APP_ID": "6091993", "GITHUB_APP_SLUG": "oya-factory-dev", "APPLE_BUNDLE_ID": "ai.oya.factory.mobile", "APPLE_PRODUCT": "ai.oya.factory.4g.monthly", "SUPABASE_URL": "https://ygwwaxvkzejzzfqudlqn.supabase.co", "SUPABASE_PUBLISHABLE_KEY": "sb_publishable_Vjt_s59eZQp-KHZ6W35ftw_kucTTL1u" },
       "d1_databases": [{ "binding": "DB", "database_name": "oya-factory-account-dev", "database_id": "ae548847-b313-48a3-8de6-b280e435c9fe", "migrations_dir": "migrations" }],
       "ratelimits": [{ "name": "CLAIMS", "namespace_id": "7788001", "simple": { "limit": 20, "period": 60 } }, { "name": "ACTIONS", "namespace_id": "7788011", "simple": { "limit": 30, "period": 60 } }]
     },

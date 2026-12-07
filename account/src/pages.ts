@@ -2,6 +2,9 @@
 // pill that says where the plan stands at a glance, the sentence that says it in full, and one
 // thing to do about it. No script.
 import type { Account, Computer, Entitlement } from "./accounts";
+import type { Invite, Member, Team, TeamRepo } from "./teams";
+import type { Repo } from "./githubapp";
+import { CHECK } from "./githubapp";
 import { standing } from "./entitled";
 import { esc } from "./http";
 
@@ -110,7 +113,59 @@ function computersCard(list: Computer[]): string {
 
 const avatar = (login: string) => `<img src="https://github.com/${encodeURIComponent(login)}.png?size=96" alt="" width="48" height="48">`;
 
-export function accountPage(account: Account, rows: Entitlement[], list: Computer[], paid?: number): string {
+/** What the Team card shows: the admin's team in full, or the teams this account was invited to. */
+export type TeamView =
+  | { kind: "admin"; team: Team; chosen: TeamRepo[]; available?: Repo[]; members: Member[]; pending: Invite[] }
+  | { kind: "member"; on: { name: string; admin: boolean; repos: string[] }[]; ready: boolean };
+
+const TEAM_PITCH = "Choose GitHub repositories that only take changes made in Oya Factory. Pull requests on them pass the “" + CHECK + "” check only when Oya Factory pushed every commit, for someone on the team.";
+
+/** The repositories the installation reaches, ticked where the team has them. */
+function repoChooser(view: Extract<TeamView, { kind: "admin" }>): string {
+  if (!view.available) return '<p class="alert">GitHub didn’t answer, so the repositories can’t be listed. Reload in a minute.</p>';
+  if (!view.available.length) return '<p>The installation reaches no repositories. <a href="/account/team/connect">Choose some on GitHub</a>.</p>';
+  const ticked = new Set(view.chosen.map((r) => r.repo_id));
+  const rows = view.available.map((r) => `<li><label class="what"><input type="checkbox" name="repo" value="${r.id}"${ticked.has(r.id) ? " checked" : ""}><span>${esc(r.full_name)}</span></label></li>`).join("");
+  return `<form method="post" action="/api/team/repos"><ul class="list checks">${rows}</ul><div class="actions"><button class="btn" type="submit">Save repositories</button><a class="quiet" href="/account/team/connect">Add repositories on GitHub</a></div></form>`;
+}
+
+const REQUIRE = (repos: TeamRepo[]) => repos.length
+  ? `<details class="require"><summary>Make the check required</summary><p>In each repository: Settings › Rules › Rulesets › New branch ruleset, target your main branch, turn on Require status checks to pass, add “${CHECK}”, and set its source to the <b>Oya Factory</b> app. The source matters: left at “any source”, a workflow in the repository could post a check of the same name. Until the check is required, a failing one warns but doesn’t block merging.</p><ul class="links">${repos.map((r) => `<li><a href="https://github.com/${esc(r.full_name)}/settings/rules">${esc(r.full_name)}</a></li>`).join("")}</ul></details>`
+  : "";
+
+function membersList(view: Extract<TeamView, { kind: "admin" }>): string {
+  const people = view.members.map((m) => `<li><span class="what">${avatar(m.login)}<span>@${esc(m.login)}${m.account_id === view.team.admin_account ? "<small>Admin</small>" : ""}</span></span>${m.account_id === view.team.admin_account ? "" : post("/api/team/members/remove", "Remove", "quiet", { account: m.account_id })}</li>`);
+  const invited = view.pending.map((i) => `<li><span class="what">${avatar(i.github_login)}<span>@${esc(i.github_login)}<small>Invited, until ${day(i.expires)}</small></span></span></li>`);
+  return `<ul class="list people">${[...people, ...invited].join("")}</ul>`;
+}
+
+function adminTeam(view: Extract<TeamView, { kind: "admin" }>): string {
+  if (!view.team.installation_id) return `<p>Connect GitHub to choose the repositories ${esc(view.team.name)} works on. You pick them on GitHub; Oya Factory can read pull requests on those and post its check, nothing else.</p>
+      <div class="actions"><a class="btn primary" href="/account/team/connect">${GITHUB_MARK}Connect GitHub</a></div>`;
+  return `<h3>Repositories</h3>
+      ${repoChooser(view)}
+      ${REQUIRE(view.chosen)}
+      <h3>People</h3>
+      ${membersList(view)}
+      <form method="post" action="/api/team/invite" class="invite"><label for="login">Invite by GitHub username</label><div class="row"><input id="login" name="login" placeholder="octocat" autocomplete="off" autocapitalize="none" spellcheck="false" required maxlength="40"><button class="btn" type="submit">Invite</button></div></form>`;
+}
+
+function teamCard(view: TeamView): string {
+  if (view.kind === "admin") return `<section class="card" id="team" aria-labelledby="team-h">
+      <div class="card-top"><h2 id="team-h">Team · ${esc(view.team.name)}</h2><span class="count">${view.members.length}</span></div>
+      ${adminTeam(view)}
+    </section>`;
+  const on = view.on.length ? `<ul class="list">${view.on.map((t) => `<li><span class="what"><span>${esc(t.name)}<small>${t.repos.length ? t.repos.map(esc).join(", ") : "No repositories yet"}</small></span></span></li>`).join("")}</ul>` : "";
+  const make = view.ready ? `<form method="post" action="/api/team/create" class="invite"><label for="name">Start a team</label><div class="row"><input id="name" name="name" placeholder="Team name" required maxlength="60"><button class="btn" type="submit">Create team</button></div></form>` : "";
+  if (!on && !make) return "";
+  return `<section class="card" id="team" aria-labelledby="team-h">
+      <div class="card-top"><h2 id="team-h">Teams</h2></div>
+      ${on || `<p>${TEAM_PITCH}</p>`}
+      ${make}
+    </section>`;
+}
+
+export function accountPage(account: Account, rows: Entitlement[], list: Computer[], team: TeamView, paid?: number): string {
   const p = plan(rows, paid);
   return shell("Account", `  <main class="acct">
     <div class="who">${avatar(account.login)}<span class="name"><small>Signed in with GitHub</small><b>@${esc(account.login)}</b></span>${post("/api/signout", "Sign out", "quiet")}</div>
@@ -121,6 +176,7 @@ export function accountPage(account: Account, rows: Entitlement[], list: Compute
       <div class="actions">${p.action}</div>
     </section>
     ${computersCard(list)}
+    ${teamCard(team)}
   </main>`, p.refresh);
 }
 
@@ -156,6 +212,20 @@ export function connectPage(login: string | undefined, callback: string, state: 
       ${FINE}`;
   return shell("Connect this computer", authCard("Connect this computer", `${inner}
       <p class="fine">If the next page doesn’t open, Oya Factory was closed. Open it and sign in again.</p>`));
+}
+
+/** An invitation's code, said once: only its digest is kept, so this page is the only place it appears. */
+export function invitedPage(login: string, team: string, code: string): string {
+  return shell("Invitation", authCard(`Invite @${login}`, `      <p>Send @${esc(login)} this code. It works for their GitHub account only, once, for 7 days.</p>
+      <p class="code" aria-label="Invitation code">${esc(code)}</p>
+      <ol class="howto"><li>Install Oya Factory from oyafactory.com</li><li>In Settings › Devices, sign in with GitHub as @${esc(login)}</li><li>In Settings › Teams, enter this code to join ${esc(team)}</li></ol>
+      <p class="fine">This page is the only time the code is shown. Lost it? Invite them again for a new one.</p>
+      <a class="btn wide" href="/account#team">Back to your team</a>`));
+}
+
+/** Back from GitHub before its webhook said who installed: look again in a moment. */
+export function waitingPage(again: string): string {
+  return shell("Connecting GitHub", authCard("Connecting GitHub…", `      <p role="status">Waiting for GitHub to confirm the installation.</p>`), `<meta http-equiv="refresh" content="${PAID_EVERY_S};url=${esc(again)}">`);
 }
 
 /** Something went wrong, said plainly, with where to go next. */

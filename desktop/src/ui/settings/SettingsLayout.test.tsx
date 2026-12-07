@@ -6,7 +6,7 @@ vi.mock("../../store", () => ({ useStore: { setState: () => undefined } }));
 import { SettingsLayout } from "./SettingsLayout";
 
 it("puts trust before all preferences and retains every labelled section in the same page", () => {
-  const html = renderToStaticMarkup(<SettingsLayout trust={<h2 id="settings-trust">Project trust</h2>} preferences={<input aria-label="Preference draft" defaultValue="retained" />} devices={<p>Paired phones</p>} claude={<p>Login output</p>} updates={<button>Check for updates</button>} />);
+  const html = renderToStaticMarkup(<SettingsLayout trust={<h2 id="settings-trust">Project trust</h2>} preferences={<input aria-label="Preference draft" defaultValue="retained" />} devices={<p>Paired phones</p>} teams={<p>Your teams</p>} claude={<p>Login output</p>} updates={<button>Check for updates</button>} />);
   expect(html).toContain('aria-label="Settings sections"');
   for (const id of ["trust", "preferences", "devices", "claude", "updates"]) expect(html).toContain(`href="#settings-${id}"`);
   expect(html.indexOf('id="settings-trust"')).toBeLessThan(html.indexOf('id="settings-preferences"'));

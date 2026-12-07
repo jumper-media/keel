@@ -4,10 +4,10 @@ import { Icon } from "../icons";
 import { SETTINGS_DESTINATIONS } from "./constants";
 import { takeWanted, type Destination } from "./open";
 
-interface Props { trust: ReactNode; preferences: ReactNode; devices: ReactNode; claude: ReactNode; updates: ReactNode }
+interface Props { trust: ReactNode; preferences: ReactNode; devices: ReactNode; teams: ReactNode; claude: ReactNode; updates: ReactNode }
 
 /** Focus labelled destinations without replacing controls, losing drafts, or stopping login streams. */
-export function SettingsLayout({ trust, preferences, devices, claude, updates }: Props) {
+export function SettingsLayout({ trust, preferences, devices, teams, claude, updates }: Props) {
   const [selected, setSelected] = useState<Destination>("trust");
   function jump(id: Destination) {
     setSelected(id);
@@ -33,6 +33,9 @@ export function SettingsLayout({ trust, preferences, devices, claude, updates }:
       </section>
       <section className="settings-group" aria-labelledby="settings-devices">
         <GroupHeading id="devices" title="Devices" detail="Use Oya Factory from your phone. One pairing covers every open project." />{devices}
+      </section>
+      <section className="settings-group" aria-labelledby="settings-teams">
+        <GroupHeading id="teams" title="Teams" detail="Repositories whose pull requests must be made in Oya Factory." />{teams}
       </section>
       <section className="settings-group" aria-labelledby="settings-claude">
         <GroupHeading id="claude" title="Claude Code" detail="Installation and sign-in for your coding agent." />{claude}

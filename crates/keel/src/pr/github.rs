@@ -34,6 +34,9 @@ pub(super) struct Opened {
     pub url: String,
     pub existing: bool,
     pub head: String,
+    /// Whether this call pushed `head` itself: only a push Oya Factory made is recorded for a
+    /// team's check (`gateway::account::attest`), never a head it merely found.
+    pub pushed: bool,
 }
 const COMMAND_WAIT: std::time::Duration = std::time::Duration::from_secs(60);
 /// A push runs the repository's `pre-push` hook — often the whole test suite — and a first push of
@@ -153,6 +156,7 @@ fn lookup(
                 url: p.url,
                 existing: true,
                 head: p.head,
+                pushed: false,
             })
             .ok_or("GitHub did not return a valid pull request link.".into())
         })
@@ -199,6 +203,14 @@ fn push(
     target::unchanged(repo, target)
 }
 
+/// Whether a team's "Oya Factory" check may count the commit this checkout captured: when this
+/// call pushed it (GitHub may not show it as the head yet; its webhook finds the record when it
+/// does), or when the pull request already stands at it, so opening it again repairs a record
+/// that failed. A head this checkout never captured is somebody else's push, never recorded.
+pub(super) fn to_record(opened: &Opened, captured: &str) -> bool {
+    opened.pushed || opened.head == captured
+}
+
 pub(super) fn publish(
     repo: &Utf8Path,
     target: &Target,
@@ -228,7 +240,10 @@ pub(super) fn publish(
         // which is what a retry after a lost response is asking for.
         say("Adding your new commits to the pull request…");
         return Ok(match push(repo, target, repository, run) {
-            Ok(()) => lookup(target, repository, run)?.unwrap_or(existing),
+            Ok(()) => Opened {
+                pushed: true,
+                ..lookup(target, repository, run)?.unwrap_or(existing)
+            },
             Err(why) => {
                 say(&format!("The pull request was not updated: {why}"));
                 existing
@@ -247,8 +262,12 @@ pub(super) fn publish(
             target.branch.clone(),
         ],
     );
+    let pushed = |opened: Opened| Opened {
+        pushed: true,
+        ..opened
+    };
     if let Some(existing) = lookup(target, repository, run)? {
-        return Ok(existing);
+        return Ok(pushed(existing));
     }
     say("Creating the pull request…");
     let mut args = vec![
@@ -281,9 +300,9 @@ pub(super) fn publish(
                     .to_string(),
             )?;
             confirmed.existing = !text.split_whitespace().any(|link| link == confirmed.url);
-            Ok(confirmed)
+            Ok(pushed(confirmed))
         }
-        Err(error) => lookup(target, repository, run)?.ok_or(error),
+        Err(error) => lookup(target, repository, run)?.map(pushed).ok_or(error),
     }
 }
 

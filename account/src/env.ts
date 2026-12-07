@@ -28,6 +28,12 @@ export interface Env {
   APPLE_IAP_ISSUER?: string;
   /** GitHub numeric ids whose sandbox (TestFlight) purchases count here, for testing; nobody else's. */
   APPLE_SANDBOX_GITHUB_IDS?: string;
+  /** The Oya Factory GitHub App: its id, private key (PEM, PKCS#1 or PKCS#8), webhook secret and
+   *  the slug of its github.com/apps/<slug> page. Teams need all four. */
+  GITHUB_APP_ID?: string;
+  GITHUB_APP_KEY?: string;
+  GITHUB_WEBHOOK_SECRET?: string;
+  GITHUB_APP_SLUG?: string;
   /** How many code claims one address may make: a code is 256 bits, but guessing is still asking. */
   CLAIMS?: RateLimit;
   /** How many changes one signed-in account may make: each can cost a database write or a call to Stripe. */

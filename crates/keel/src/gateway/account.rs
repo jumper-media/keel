@@ -127,10 +127,18 @@ fn in_memory() -> bool {
     seam("KEEL_ACCOUNT_KEY").is_some() || seam("KEEL_OYA_URL").is_some()
 }
 
-/// Whether a test stands in for oyabrowser.com. Then no browser is opened: the test's server
-/// is asked for the sign-in page directly, and plays the person.
+/// Whether a test stands in for oyafactory.com. Then no browser is opened: the test's server
+/// is asked for the sign-in page directly, and plays the person. Only a loopback stand-in is a
+/// test's: a development build pointed at a deployed dev service signs in in a real browser.
 pub fn stubbed() -> bool {
-    seam("KEEL_OYA_URL").is_some()
+    seam("KEEL_OYA_URL").is_some_and(|url| loopback(&url))
+}
+
+fn loopback(url: &str) -> bool {
+    ["http://127.0.0.1", "http://localhost", "http://[::1]"]
+        .iter()
+        .filter_map(|prefix| url.strip_prefix(prefix))
+        .any(|rest| rest.is_empty() || rest.starts_with([':', '/']))
 }
 
 fn base() -> String {
@@ -464,6 +472,135 @@ async fn for_phone_at(base: &str, key: Option<String>) -> Option<serde_json::Val
     }))
 }
 
+/// The longest server sentence passed on to a person: oyafactory.com's refusals are one line.
+const SAID_MAX: usize = 300;
+
+fn client() -> Option<reqwest::Client> {
+    reqwest::Client::builder()
+        // An answer from anywhere else is not oyafactory.com's answer.
+        .redirect(reqwest::redirect::Policy::none())
+        .timeout(ASK)
+        .build()
+        .ok()
+}
+
+/// A refusal's own words, made safe to draw: one line, bounded.
+async fn words(answer: reqwest::Response) -> String {
+    let text = answer.text().await.unwrap_or_default();
+    text.lines()
+        .next()
+        .unwrap_or("")
+        .chars()
+        .take(SAID_MAX)
+        .collect()
+}
+
+/// Tell oyafactory.com that Oya Factory just pushed `sha` to pull request `pr` of `repo`, so a
+/// team's "Oya Factory" check on it passes. Called by the daemon that pushed, which reads the
+/// key from the keychain itself. The line to show, if there is one: nothing for a repository no
+/// team has, or for a computer signed in to no Oya Factory account — most people never use teams,
+/// and the check on GitHub says what to do for those who do.
+pub async fn attest(repo: &str, sha: &str, pr: u64) -> Option<String> {
+    // no-blocking: one keychain read off the executor and one bounded request.
+    let key = in_blocking(read).await?.key;
+    attest_at(&base(), &key, repo, sha, pr).await
+}
+
+async fn attest_at(base: &str, key: &str, repo: &str, sha: &str, pr: u64) -> Option<String> {
+    if !key.starts_with("oyf_") {
+        return None;
+    }
+    let fail = |why: &str| {
+        Some(format!(
+            "Oya Factory couldn't record this push, so the “Oya Factory” check on GitHub will fail. Once this is fixed, open the pull request from here again: {why}"
+        ))
+    };
+    let Some(answer) = client()?
+        .post(format!("{base}/api/team/attest"))
+        .bearer_auth(key)
+        .json(&serde_json::json!({ "repo": repo, "sha": sha, "pr": pr }))
+        .send()
+        .await
+        .ok()
+    else {
+        return fail("oyafactory.com didn't answer.");
+    };
+    match answer.status() {
+        status if status.is_success() => {
+            let body: serde_json::Value = answer.json().await.unwrap_or_default();
+            (body["result"] == "recorded")
+                .then(|| "Recorded for the team’s “Oya Factory” check.".to_string())
+        }
+        StatusCode::UNAUTHORIZED => {
+            fail("this computer's sign-in was removed. Sign in again in Settings › Devices.")
+        }
+        StatusCode::FORBIDDEN => fail(&words(answer).await),
+        _ => fail("oyafactory.com didn't answer."),
+    }
+}
+
+/// What Settings › Teams draws: the teams the signed-in account is on, or why there are none to show.
+pub async fn teams(key: Option<String>) -> serde_json::Value {
+    // no-blocking: one bounded request to oyafactory.com, awaited.
+    teams_at(&base(), key).await
+}
+
+async fn teams_at(base: &str, key: Option<String>) -> serde_json::Value {
+    let Some(key) = key.filter(|key| key.starts_with("oyf_")) else {
+        return serde_json::json!({ "state": "signed-out" });
+    };
+    let asked = match client() {
+        Some(client) => client
+            .get(format!("{base}/api/team"))
+            .bearer_auth(key)
+            .send()
+            .await
+            .ok(),
+        None => None,
+    };
+    let Some(answer) = asked.filter(|a| a.status().is_success()) else {
+        return serde_json::json!({ "state": "unreachable" });
+    };
+    match answer.json::<serde_json::Value>().await {
+        Ok(body) if body["teams"].is_array() => {
+            serde_json::json!({ "state": "ok", "teams": body["teams"] })
+        }
+        _ => serde_json::json!({ "state": "unreachable" }),
+    }
+}
+
+/// Join a team with an invitation code: the team and its repositories, or the sentence that says
+/// why not, in oyafactory.com's words when it gave some.
+pub async fn join(key: Option<String>, code: &str) -> Result<serde_json::Value, String> {
+    // no-blocking: one bounded request to oyafactory.com, awaited.
+    join_at(&base(), key, code).await
+}
+
+async fn join_at(base: &str, key: Option<String>, code: &str) -> Result<serde_json::Value, String> {
+    let key = key
+        .filter(|key| key.starts_with("oyf_"))
+        .ok_or("Sign in with GitHub in Settings › Devices first.")?;
+    let answer = client()
+        .ok_or("oyafactory.com didn't answer. Try again in a minute.")?
+        .post(format!("{base}/api/team/join"))
+        .bearer_auth(key)
+        .json(&serde_json::json!({ "code": code }))
+        .send()
+        .await
+        .map_err(|_| "oyafactory.com didn't answer. Try again in a minute.")?;
+    let status = answer.status();
+    if status.is_success() {
+        return answer
+            .json()
+            .await
+            .map_err(|_| "oyafactory.com answered with something unexpected.".into());
+    }
+    if status.is_client_error() {
+        return Err(words(answer).await);
+    }
+    Err("oyafactory.com didn't answer. Try again in a minute.".into())
+}
+
 /// Ask oyafactory.com to revoke a token this computer is letting go of. Best effort and bounded:
 /// signing out has already happened here whatever it answers, and an older oyabrowser.com key
 /// is not this server's to revoke.
@@ -637,5 +774,160 @@ mod tests {
                 .is_none()
         );
         assert!(for_phone_at(&base, None).await.is_none());
+    }
+
+    /// oyafactory.com's team routes, as each answer would come: `oyf_member` is on the team that
+    /// has `acme/app`; `oyf_stranger` is not; `oyf_gone` was removed; anything else has no answer.
+    async fn teams_server() -> String {
+        use axum::{Json, routing::post};
+        let who = |headers: &HeaderMap| {
+            headers
+                .get("authorization")
+                .and_then(|v| v.to_str().ok())
+                .unwrap_or("")
+                .to_string()
+        };
+        let app = Router::new()
+            .route(
+                "/api/team/attest",
+                post(
+                    move |headers: HeaderMap, Json(body): Json<serde_json::Value>| async move {
+                        match (who(&headers).as_str(), body["repo"].as_str()) {
+                            ("Bearer oyf_member", Some("acme/app")) => {
+                                Ok(Json(serde_json::json!({ "result": "recorded" })))
+                            }
+                            ("Bearer oyf_member", _) => {
+                                Ok(Json(serde_json::json!({ "result": "none" })))
+                            }
+                            ("Bearer oyf_stranger", _) => Err((
+                                StatusCode::FORBIDDEN,
+                                "You're not on the team for acme/app.\nsecond line".to_string(),
+                            )),
+                            ("Bearer oyf_gone", _) => {
+                                Err((StatusCode::UNAUTHORIZED, String::new()))
+                            }
+                            _ => Err((StatusCode::BAD_GATEWAY, String::new())),
+                        }
+                    },
+                ),
+            )
+            .route(
+                "/api/team/join",
+                post(move |Json(body): Json<serde_json::Value>| async move {
+                    if body["code"] == "GOOD" {
+                        return Ok(Json(
+                            serde_json::json!({ "team": "Platform", "repos": ["acme/app"] }),
+                        ));
+                    }
+                    Err((
+                        StatusCode::FORBIDDEN,
+                        "This invitation is for another GitHub account.".to_string(),
+                    ))
+                }),
+            );
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let base = format!("http://{}", listener.local_addr().unwrap());
+        tokio::spawn(async move { axum::serve(listener, app).await });
+        base
+    }
+
+    const SHA: &str = "cccccccccccccccccccccccccccccccccccccccc";
+
+    #[tokio::test]
+    async fn a_recorded_push_says_so_and_a_repository_no_team_has_says_nothing() {
+        let base = teams_server().await;
+        assert!(
+            attest_at(&base, "oyf_member", "acme/app", SHA, 7)
+                .await
+                .unwrap()
+                .starts_with("Recorded")
+        );
+        assert!(
+            attest_at(&base, "oyf_member", "me/hobby", SHA, 7)
+                .await
+                .is_none()
+        );
+        // Signed in to no Oya Factory account: no team can be asked about, and most people have none.
+        assert!(
+            attest_at(&base, "an-oya-browser-key", "acme/app", SHA, 7)
+                .await
+                .is_none()
+        );
+    }
+
+    #[tokio::test]
+    async fn a_push_that_could_not_be_recorded_says_why_and_that_the_check_will_fail() {
+        let base = teams_server().await;
+        let stranger = attest_at(&base, "oyf_stranger", "acme/app", SHA, 7)
+            .await
+            .unwrap();
+        assert!(
+            stranger.contains("check on GitHub will fail")
+                && stranger.ends_with("You're not on the team for acme/app.")
+        );
+        assert!(
+            attest_at(&base, "oyf_gone", "acme/app", SHA, 7)
+                .await
+                .unwrap()
+                .contains("Sign in again")
+        );
+        assert!(
+            attest_at(&base, "oyf_other", "acme/app", SHA, 7)
+                .await
+                .unwrap()
+                .contains("didn't answer")
+        );
+        assert!(
+            attest_at("http://127.0.0.1:1", "oyf_member", "acme/app", SHA, 7)
+                .await
+                .unwrap()
+                .contains("didn't answer")
+        );
+    }
+
+    #[tokio::test]
+    async fn joining_a_team_gives_its_repositories_or_oyafactorys_own_reason() {
+        let base = teams_server().await;
+        let joined = join_at(&base, Some("oyf_member".into()), "GOOD")
+            .await
+            .unwrap();
+        assert_eq!(
+            joined,
+            serde_json::json!({ "team": "Platform", "repos": ["acme/app"] })
+        );
+        assert_eq!(
+            join_at(&base, Some("oyf_member".into()), "BAD")
+                .await
+                .unwrap_err(),
+            "This invitation is for another GitHub account."
+        );
+        assert!(
+            join_at(&base, None, "GOOD")
+                .await
+                .unwrap_err()
+                .contains("Sign in with GitHub")
+        );
+    }
+
+    #[test]
+    fn only_a_loopback_stand_in_skips_the_real_browser() {
+        assert!(loopback("http://127.0.0.1:51234"));
+        assert!(loopback("http://localhost:8787"));
+        assert!(!loopback(
+            "https://oya-factory-account-dev.mk-c73.workers.dev"
+        ));
+        assert!(!loopback("http://127.0.0.1.example.com"));
+    }
+
+    #[tokio::test]
+    async fn settings_hears_signed_out_or_unreachable_rather_than_an_empty_team_list() {
+        assert_eq!(
+            teams_at("http://127.0.0.1:1", None).await["state"],
+            "signed-out"
+        );
+        assert_eq!(
+            teams_at("http://127.0.0.1:1", Some("oyf_member".into())).await["state"],
+            "unreachable"
+        );
     }
 }

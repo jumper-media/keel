@@ -2,11 +2,48 @@
 // (local) D1 with the real migrations. GitHub and Stripe are stand-ins below: what they answer
 // is read off what they are asked, so a test says the outcome it wants in the request it makes.
 import { cloudflareTest, readD1Migrations } from "@cloudflare/vitest-plugin";
-import { generateKeyPairSync } from "node:crypto";
+import { generateKeyPairSync, verify } from "node:crypto";
 import { defineConfig } from "vitest/config";
 
 /** A stand-in In-App Purchase key: a real P-256 key, made for the tests, so signing is exercised. */
 const IAP_KEY = generateKeyPairSync("ec", { namedCurve: "P-256" }).privateKey.export({ type: "pkcs8", format: "pem" }).toString();
+
+/** A stand-in GitHub App key, in the PKCS#1 form GitHub hands out, so the conversion is exercised. */
+const APP_KEYS = generateKeyPairSync("rsa", { modulusLength: 2048 });
+const APP_KEY = APP_KEYS.privateKey.export({ type: "pkcs1", format: "pem" }).toString();
+
+/** Whether a request carries a JWT the App's key really signed. */
+function appSigned(request: Request): boolean {
+  const [head, body, sig] = (request.headers.get("authorization") ?? "").replace(/^Bearer /, "").split(".");
+  if (!head || !body || !sig) return false;
+  return verify("RSA-SHA256", Buffer.from(`${head}.${body}`), APP_KEYS.publicKey, Buffer.from(sig, "base64url"));
+}
+
+/**
+ * GitHub, as the App sees it. Installation 1 is on the user 7001's own account; 2 on the org
+ * `acme`; anything else on the user 9999. Each reaches `acme/app` (900) and `acme/site` (901).
+ * A user `u<id>` exists with that id. Pull request N was opened by the GitHub user N, its head
+ * is `c` × 40, on `acme/app` — or on another repository (950) when asked under `acme/other`.
+ */
+function github(url: URL, request: Request): Response {
+  const path = url.pathname;
+  const app = /^\/app\/installations\/(\d+)(\/access_tokens)?$/.exec(path);
+  if (app) {
+    if (!appSigned(request)) return new Response("", { status: 401 });
+    const id = Number(app[1]);
+    if (app[2]) return Response.json({ token: `ghs_${id}` });
+    const account = id === 1 ? { id: 7001, login: "u7001", type: "User" } : id === 2 ? { id: 5000, login: "acme", type: "Organization" } : { id: 9999, login: "u9999", type: "User" };
+    return Response.json({ id, account });
+  }
+  if (!/^Bearer ghs_\d+$/.test(request.headers.get("authorization") ?? "")) return new Response("", { status: 401 });
+  if (path === "/installation/repositories") return Response.json({ repositories: [{ id: 900, full_name: "acme/app", private: true }, { id: 901, full_name: "acme/site", private: true }] });
+  const user = /^\/users\/u(\d+)$/.exec(path);
+  if (user) return Response.json({ id: Number(user[1]), login: `u${user[1]}` });
+  const pr = /^\/repos\/acme\/(app|other)\/pulls\/(\d+)$/.exec(path);
+  if (pr) return Response.json({ user: { id: Number(pr[2]) }, head: { sha: "c".repeat(40) }, base: { repo: pr[1] === "app" ? { id: 900, full_name: "acme/app" } : { id: 950, full_name: "acme/other" } } });
+  if (/^\/repos\/[^/]+\/[^/]+\/check-runs$/.test(path) && request.method === "POST") return Response.json({ id: 1 }, { status: 201 });
+  return new Response("", { status: 404 });
+}
 
 /** The purchase the App Store stand-in knows of, by transaction id. */
 export const APPLE_ACCOUNT = "11111111-1111-4111-8111-111111111111";
@@ -79,6 +116,9 @@ async function outbound(request: Request): Promise<Response> {
   if (url.hostname === "api.storekit.itunes.apple.com") return appStore(url, request, false);
   if (url.hostname === "api.storekit-sandbox.itunes.apple.com") return appStore(url, request, true);
   if (url.hostname === "api.stripe.com") return stripe(url);
+  if (url.hostname === "api.github.com") return github(url, request);
+  // The site the pages live inside: what a dev address fetches its stylesheet and logo from.
+  if (url.hostname === "oyafactory.com") return url.pathname === "/styles.css" ? new Response(":root{}", { headers: { "content-type": "text/css" } }) : new Response("", { status: 404 });
   return new Response("not in the test", { status: 599 });
 }
 
@@ -96,6 +136,10 @@ export default defineConfig(async () => ({
             APPLE_IAP_KEY: IAP_KEY,
             APPLE_IAP_KEY_ID: "TESTKEY123",
             APPLE_IAP_ISSUER: "00000000-0000-4000-8000-000000000000",
+            GITHUB_APP_ID: "12345",
+            GITHUB_APP_KEY: APP_KEY,
+            GITHUB_WEBHOOK_SECRET: "whsec_github",
+            GITHUB_APP_SLUG: "oya-factory-test",
             TEST_MIGRATIONS: await readD1Migrations("./migrations"),
           },
           outboundService: outbound,

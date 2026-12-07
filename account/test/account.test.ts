@@ -319,3 +319,16 @@ describe("what a subscription is worth", () => {
     expect(entitled([{ paid_until: now }], now)).toBe(false);
   });
 });
+
+describe("on a dev address", () => {
+  it("fetches the site's own files, so the pages keep their theme", async () => {
+    const css = await go("/styles.css");
+    expect(css.status).toBe(200);
+    expect(css.headers.get("content-type")).toBe("text/css");
+  });
+
+  it("keeps its own paths its own", async () => {
+    expect(await (await go("/api/nothing")).text()).toBe("Not here.");
+    expect((await go("/styles.css", { method: "POST" })).status).toBe(404);
+  });
+});

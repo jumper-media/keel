@@ -10,6 +10,7 @@ import { ClaudeSection, UpdatesSection } from "./SettingsServices";
 import { ProjectTrust } from "./settings/ProjectTrust";
 import { QuickCommands } from "./settings/QuickCommands";
 import { Devices } from "./settings/Devices";
+import { AccountTeams } from "./settings/AccountTeams";
 import { SettingsLayout } from "./settings/SettingsLayout";
 import { useProjectConnection } from "./settings/connection";
 import "./settings/Settings.css";
@@ -31,6 +32,7 @@ export function Settings() {
       trust={<><ProjectTrust key={project ?? "no-project"} project={project} name={name} endpoint={endpoint} error={connection.error} retry={connection.retry} /><QuickCommands key={`quick-${project ?? ""}`} project={project} /></>}
       preferences={<><AppearanceSetting /><NotificationSetting /><InterfaceSetting applyToLane /><BrowserPreference /><PrivacySetting /></>}
       devices={<Devices />}
+      teams={<AccountTeams />}
       claude={endpoint ? <ClaudeSection key={project} ep={endpoint} /> : <p className="muted">{unavailable}</p>}
       updates={<UpdatesSection />}
     />

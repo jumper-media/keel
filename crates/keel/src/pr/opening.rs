@@ -54,8 +54,9 @@ async fn open(
     .await
     .map_err(|e| e.to_string())??;
     crate::prereview::cancel_for_open(&repo).await?;
-    let tx = tx.clone();
-    tokio::task::spawn_blocking(move || {
+    let sent = tx.clone();
+    let pushed = tokio::task::spawn_blocking(move || {
+        let tx = sent;
         let target = target::capture(&repo, &query)?;
         let hosting = repository::capture(&mut |program, args| github::command(&repo, program, args))?;
         let opened = github::publish(&repo, &target, &hosting, &query, &mut |program, args| github::command(&repo, program, args), &mut |line| {
@@ -70,7 +71,15 @@ async fn open(
         let title = crate::git::trimmed(&repo, &["log", "-1", "--format=%s"]).ok();
         let data = json!({"url":opened.url,"existing":opened.existing,"branch":target.branch,"head":opened.head,"requested_head":target.sha,"base":target.base,"commits":commits,"files":files,"title":title});
         let _ = tx.blocking_send(Ok(Event::default().event("pr").data(data.to_string())));
-        let _ = tx.blocking_send(Ok(Event::default().event("line").data(opened.url)));
-        Ok(())
-    }).await.map_err(|e| e.to_string())?
+        let _ = tx.blocking_send(Ok(Event::default().event("line").data(opened.url.clone())));
+        let number = opened.url.rsplit('/').next().and_then(|n| n.parse::<u64>().ok());
+        let ours = github::to_record(&opened, &target.sha);
+        Ok::<_, String>(number.filter(|_| ours).map(|pr| (hosting.base, target.sha, pr)))
+    }).await.map_err(|e| e.to_string())??;
+    if let Some((repo, sha, pr)) = pushed
+        && let Some(line) = crate::gateway::account::attest(&repo, &sha, pr).await
+    {
+        say(tx, "line", line).await;
+    }
+    Ok(())
 }

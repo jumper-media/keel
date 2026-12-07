@@ -47,6 +47,8 @@ fn an_existing_pr_behind_the_branch_gets_the_new_commits() {
     .unwrap();
     assert!(pushed && opened.existing);
     assert_eq!(opened.head, target.sha);
+    // Pushed by this call, so a team's "Oya Factory" check may count it.
+    assert!(opened.pushed);
 }
 
 fn repository() -> (tempfile::TempDir, camino::Utf8PathBuf, Target, PrQuery) {
@@ -91,6 +93,8 @@ fn an_existing_pr_is_returned_without_another_push_or_create() {
     assert!(opened.existing);
     assert_eq!(opened.url, LINK);
     assert_eq!(calls.len(), 1);
+    // A head found as it stood was pushed by someone else, from anywhere: it is never recorded.
+    assert!(!opened.pushed);
     assert_eq!(calls[0].1[1], "list");
 }
 
@@ -427,4 +431,21 @@ fn a_push_behind_the_remote_branch_is_said_in_plain_words() {
     .unwrap();
     assert!(error.contains("GitHub's copy of `feature` has commits this checkout does not"));
     assert!(!error.contains("hint:"));
+}
+
+/// GitHub can show a pull request's old head for a moment after a push: the commit this call
+/// pushed is recorded all the same, a head found as it stood only when it is the captured commit.
+#[test]
+fn the_captured_commit_is_recorded_when_pushed_or_already_the_head_and_no_other() {
+    let opened = |head: &str, pushed: bool| Opened {
+        url: LINK.into(),
+        existing: true,
+        head: head.into(),
+        pushed,
+    };
+    let captured = "a".repeat(40);
+    let other = "b".repeat(40);
+    assert!(to_record(&opened(&other, true), &captured));
+    assert!(to_record(&opened(&captured, false), &captured));
+    assert!(!to_record(&opened(&other, false), &captured));
 }
