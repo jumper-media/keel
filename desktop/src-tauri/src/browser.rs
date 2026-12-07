@@ -260,6 +260,29 @@ async fn create(
     Ok(())
 }
 
+/// Whether the tab's document has been parsed: past `loading`, and not the blank it started on.
+/// A page that never committed answers nothing (WebKit queues the script), so the wait is short.
+async fn readable(app: &tauri::AppHandle, label: &str) -> bool {
+    let Some(view) = app.get_webview(label) else {
+        return false;
+    };
+    let (tx, rx) = tokio::sync::oneshot::channel::<String>();
+    let tx = Mutex::new(Some(tx));
+    let asked = view.eval_with_callback(
+        "document.readyState !== 'loading' && location.protocol.startsWith('http')",
+        move |raw| {
+            if let Some(tx) = locked(&tx).take() {
+                let _ = tx.send(raw);
+            }
+        },
+    );
+    asked.is_ok()
+        && matches!(
+            tokio::time::timeout(METADATA_WAIT, rx).await,
+            Ok(Ok(raw)) if raw.trim() == "true"
+        )
+}
+
 /// Run a script op and return its text, or why it could not be done.
 async fn script(view: &tauri::Webview, op: &serde_json::Value) -> Result<String, String> {
     #[cfg(target_os = "macos")]
@@ -381,6 +404,11 @@ async fn perform(
         // No reason is given for a load that never finishes: the platform reports none.
         let result = match tokio::time::timeout(LOAD_WAIT, loaded).await {
             Ok(_) => Ok(format!("Opened {url}. Read the page to see it.")),
+            // `Finished` is the whole load event, which a slow ad or tracker can hold open long
+            // after the page itself is readable. A page whose document is parsed is opened.
+            Err(_) if readable(app, &label).await => Ok(format!(
+                "Opened {url}; some of its parts are still loading. Read the page to see it."
+            )),
             Err(_) => {
                 // A first page that never commits leaves WebKit queueing every script, unanswered,
                 // for whatever page commits next. That tab is closed, so the next call says plainly
