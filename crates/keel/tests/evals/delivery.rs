@@ -65,7 +65,10 @@ impl DeliveryDaemon {
         let until = Instant::now() + Duration::from_secs(30);
         let mut last = Value::Null;
         while Instant::now() < until {
-            last = self.read(path);
+            // A reply that does not parse is "not yet", like one that fails the rule: on a busy CI
+            // machine one poll came back empty and failed the eval with 29 seconds still to go.
+            let raw = get(self.port, path).unwrap_or_default();
+            last = serde_json::from_str(&raw).unwrap_or(Value::Null);
             if rule(&last) {
                 return last;
             }
