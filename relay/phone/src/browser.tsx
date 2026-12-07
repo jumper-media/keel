@@ -154,7 +154,7 @@ export default function BrowserPane({ app, lane, online, ask }: { app: Controlle
       {state === "live" && (
         <footer class="composer browser-foot">
           {failed && <p class="failure" role="alert">{failed}</p>}
-          {!you && driving !== "other" && safe && <button class="wide primary" disabled={!online || busy} onClick={() => void take()}>{busy ? <Spinner size={18} /> : "Take control"}</button>}
+          {!you && safe && <button class="wide primary" disabled={!online || busy} onClick={() => void take()}>{busy ? <Spinner size={18} /> : "Take control"}</button>}
           {!you && !safe && <p class="note">Take control needs 4G or Tailscale. On this Wi-Fi link a password would travel unprotected.</p>}
           {you && (
             <>

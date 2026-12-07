@@ -322,32 +322,29 @@ pub async fn take(axum::Json(take): axum::Json<Take>) -> Response {
         )
             .into_response();
     }
-    {
-        let mut held = drivers().locked();
-        if held
-            .get(&take.lane)
-            .is_some_and(|d| d.stream != take.stream)
-        {
-            return (
-                StatusCode::CONFLICT,
-                "Another screen is already driving this browser.",
-            )
-                .into_response();
-        }
-        held.insert(
-            take.lane.clone(),
-            Driver {
-                stream: take.stream,
-                last: std::time::Instant::now(),
-            },
-        );
-    }
+    claim(&take.lane, take.stream);
     crate::events::emit(
         "browser.driver",
         None,
         serde_json::json!({ "lane": take.lane, "driving": true }),
     );
     axum::Json(serde_json::json!({ "ok": true })).into_response()
+}
+
+/// Gives the lane's browser to `stream`, from whoever held it. The newest screen wins rather than
+/// the first: a phone that moves from Wi-Fi to 5G comes back on a new stream while its old one
+/// can stay open on the computer for as long as nothing fails to write to it, and refusing the
+/// new one left the person watching their own stale lease ("Another screen is driving") with no
+/// control, and the agent refused its browser, for good. Every screen that can ask is the
+/// person's own paired device.
+fn claim(lane: &str, stream: u64) {
+    drivers().locked().insert(
+        lane.to_string(),
+        Driver {
+            stream,
+            last: std::time::Instant::now(),
+        },
+    );
 }
 
 #[derive(serde::Deserialize)]
@@ -583,6 +580,26 @@ mod tests {
         drop(held);
         streams().locked().remove(&7);
         drivers().locked().remove("leased-lane");
+    }
+
+    /// A phone that changed networks comes back on a new stream while its old one is still
+    /// open: the new one takes the browser, and the old one no longer holds it.
+    #[test]
+    fn the_newest_screen_takes_the_browser_from_a_stale_one() {
+        streams().locked().insert(61, "moved-lane".into());
+        streams().locked().insert(62, "moved-lane".into());
+        claim("moved-lane", 61);
+        claim("moved-lane", 62);
+        let held = drivers().locked();
+        let lease = held.get("moved-lane").unwrap();
+        assert!(lease.is(Some(62)) && !lease.is(Some(61)));
+        drop(held);
+        // The old stream ending gives back nothing it no longer holds.
+        assert!(!release("moved-lane", Some(61)));
+        assert!(driven("moved-lane"));
+        streams().locked().remove(&61);
+        streams().locked().remove(&62);
+        drivers().locked().remove("moved-lane");
     }
 
     /// The agent's call checks the lease before it waits for the tab; a lease granted during
