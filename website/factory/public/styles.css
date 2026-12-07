@@ -473,7 +473,7 @@ tbody tr:last-child th, tbody tr:last-child td { border-bottom: 0; }
 .foot nav a:hover { color: var(--text); }
 
 @media (max-width: 860px) {
-  .nav nav a:not(.nav-cta) { display: none; }
+  .nav nav a:not(.nav-cta):not(.nav-account) { display: none; }
   .hero { padding-top: 64px; }
   .grid { grid-template-columns: 1fr; }
   .open { margin-top: 96px; padding: 72px 20px; border-radius: 28px; }
