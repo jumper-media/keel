@@ -338,11 +338,14 @@ async fn manual_check_receipts_recover_real_saved_evidence() {
         .unwrap();
     let result = tokio::time::timeout(std::time::Duration::from_secs(5), async {
         loop {
-            let status = f.service.check_status("manual-1").await.unwrap();
-            if status.phase == Phase::Completed {
-                break status;
+            // "Busy" is the store asking to be asked again, which is what a caller does: polling
+            // without a pause while the check holds the lease ran a slow Windows runner out of tries.
+            match f.service.check_status("manual-1").await {
+                Ok(status) if status.phase == Phase::Completed => break status,
+                Ok(_) | Err(super::Failure::Unavailable(_)) => {}
+                Err(other) => panic!("{other:?}"),
             }
-            tokio::task::yield_now().await;
+            tokio::time::sleep(std::time::Duration::from_millis(10)).await;
         }
     })
     .await
