@@ -117,6 +117,11 @@ release:
 	git push -q origin "v$$next"; \
 	echo "    tagged v$$next — the release workflow builds, signs, notarises and publishes it"
 
+# The iPhone app, built and uploaded to App Store Connect at the workspace version: what a change
+# to the app's native side needs. A change to the page goes out with the relay's deploy instead.
+ios-release:
+	@sh packaging/ios-release.sh
+
 # The review action alone (review.yml): the Linux `keel` and the action, published to the feed in
 # a few minutes, with no app build. Numbered on its own, review-v1, review-v2, …
 release-review:
@@ -146,4 +151,4 @@ updater-keys:
 evals:
 	@KEEL_EVALS=1 cargo test -p keel --test evals -- --nocapture --test-threads=1
 
-.PHONY: sparkle-tools sparkle-keys updater-keys release evals
+.PHONY: sparkle-tools sparkle-keys updater-keys release ios-release evals

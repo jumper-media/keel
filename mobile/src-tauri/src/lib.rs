@@ -1,10 +1,12 @@
 //! The Oya Factory phone app: a native shell around the phone page.
 //!
-//! Everything the person sees is the page (`relay/phone`), bundled with the app. What lives here
+//! Everything the person sees is the page (`relay/phone`), bundled with the app and updated from
+//! the relay when a newer signed one is published (`page`). What lives here
 //! is what a page cannot do for itself on a phone: reach a computer on the local network or the
 //! tailnet without a browser's rules in the way, keep keys in the keychain, and receive pushes.
 
 pub mod direct;
+pub mod page;
 
 /// In a development build, a pairing link given at launch (`--pair <link>`), so a simulator
 /// that cannot be tapped from a script can be paired by one. Never in a release build.
@@ -14,7 +16,9 @@ fn debug_link() -> Option<String> {
         return None;
     }
     let args: Vec<String> = std::env::args().collect();
-    args.iter().position(|a| a == "--pair").and_then(|i| args.get(i + 1).cloned())
+    args.iter()
+        .position(|a| a == "--pair")
+        .and_then(|i| args.get(i + 1).cloned())
 }
 
 /// In a development build, a lane to open once paired (`--open <lane id>`), for screenshots.
@@ -24,7 +28,9 @@ fn debug_open() -> Option<String> {
         return None;
     }
     let args: Vec<String> = std::env::args().collect();
-    args.iter().position(|a| a == "--open").and_then(|i| args.get(i + 1).cloned())
+    args.iter()
+        .position(|a| a == "--open")
+        .and_then(|i| args.get(i + 1).cloned())
 }
 
 /// In a development build, words to type into the opened lane's field and send (`--say <text>`),
@@ -35,7 +41,9 @@ fn debug_say() -> Option<String> {
         return None;
     }
     let args: Vec<String> = std::env::args().collect();
-    args.iter().position(|a| a == "--say").and_then(|i| args.get(i + 1).cloned())
+    args.iter()
+        .position(|a| a == "--say")
+        .and_then(|i| args.get(i + 1).cloned())
 }
 
 /// In a development build, a line from the page into the system log, for a script to read.
@@ -44,6 +52,13 @@ fn debug_log(text: String) {
     if cfg!(debug_assertions) {
         eprintln!("oya-debug: {text}");
     }
+}
+
+/// The app's context, with its page taken from the relay when a newer signed one is there.
+fn context() -> tauri::Context {
+    let mut context = tauri::generate_context!();
+    page::install(&mut context);
+    context
 }
 
 /// Start the app.
@@ -83,6 +98,6 @@ pub fn run() {
             debug_say,
             debug_log,
         ])
-        .run(tauri::generate_context!())
+        .run(context())
         .expect("the Oya Factory app");
 }

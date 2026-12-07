@@ -203,6 +203,14 @@ it("serves the phone page uncached, able to run only its own files and talk only
   expect(missing.headers.get("cache-control")).toBe("no-store");
 });
 
+// The app's signed page (`phone/publish-app.mjs`): the manifest is read fresh at every launch,
+// so it is never cached, and is served from the deploy's files like the page.
+it("serves the phone app's page manifest from its files, uncached", async () => {
+  const manifest = await SELF.fetch("https://relay.test/app/manifest.json");
+  expect(manifest.headers.get("cache-control")).toBe("no-store");
+  expect(manifest.headers.get("x-content-type-options")).toBe("nosniff");
+});
+
 it("refuses a computer by what its account is, in a close it can read", async () => {
   for (const [account, reason] of [["oyf_free", "no-plan"], ["oyf_revoked", "signed-out"], ["oyf_down", "unchecked"], ["", "signed-out"], ["an-oya-browser-key", "signed-out"]]) {
     const { secret, id } = await identity();

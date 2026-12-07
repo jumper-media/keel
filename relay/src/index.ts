@@ -16,6 +16,10 @@ const CHANNEL_BYTES = 4;
 const NORMAL = 1000;
 const TOO_MANY_REQUESTS = 429;
 const ASSETS = "/assets/";
+/** The phone app's signed page (`phone/publish-app.mjs`): files named by their hash, and the
+ *  manifest that says which, read by the app's native code rather than a browser. */
+const APP = "/app/";
+const APP_FILES = "/app/files/";
 const YEAR_SECONDS = 31_536_000;
 /** What every answer for the phone page carries besides its content policy. */
 const HARDENING = {
@@ -43,7 +47,7 @@ async function page(request: Request, env: Env, url: URL): Promise<Response> {
   const sockets = `${url.protocol === "https:" ? "wss" : "ws"}://${url.host}`;
   const policy = `default-src 'none'; script-src 'self'; style-src 'self'; font-src 'self'; connect-src ${sockets}; base-uri 'none'; form-action 'none'; frame-ancestors 'none'; require-trusted-types-for 'script'`;
   for (const [name, value] of Object.entries({ ...HARDENING, "content-security-policy": policy })) response.headers.set(name, value);
-  const hashed = url.pathname.startsWith(ASSETS) && served.ok;
+  const hashed = (url.pathname.startsWith(ASSETS) || url.pathname.startsWith(APP_FILES)) && served.ok;
   response.headers.set("cache-control", hashed ? `public, max-age=${YEAR_SECONDS}, immutable` : "no-store");
   return response;
 }
@@ -51,7 +55,7 @@ async function page(request: Request, env: Env, url: URL): Promise<Response> {
 export default {
   async fetch(request: Request, env: Env): Promise<Response> {
     const url = new URL(request.url);
-    if (url.pathname === "/pair" || url.pathname.startsWith(ASSETS)) return page(request, env, url);
+    if (url.pathname === "/pair" || url.pathname.startsWith(ASSETS) || url.pathname.startsWith(APP)) return page(request, env, url);
     const [, side, id, ...more] = url.pathname.split("/");
     const socket = request.headers.get("Upgrade")?.toLowerCase() === "websocket";
     if (side === "push" && request.method === "POST" && ID.test(id ?? "") && more.length === 0) return push(request, env, id);

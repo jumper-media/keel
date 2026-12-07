@@ -22,7 +22,9 @@ const LATER_BUDGET = 160 * 1024;
 /** What of the desktop app this page is built from, and nothing else of it. */
 const SHARED = [/^\.\.\/desktop\/src\/reduce\.ts$/, /^\.\.\/desktop\/src\/delivery\/model\.ts$/, /^\.\.\/desktop\/src\/design\/tokens\.css$/, /^\.\.\/desktop\/src\/fonts\/[^/]+\.woff2$/];
 
-rmSync(out, { recursive: true, force: true });
+// The relay's `public/app/` is the app's signed page (`publish-app.mjs`), and wrangler runs this
+// before every deploy: only what this writes is cleared.
+rmSync(app ? out : join(out, "assets"), { recursive: true, force: true });
 mkdirSync(out, { recursive: true });
 const result = await build({
   absWorkingDir: join(here, ".."),
@@ -60,6 +62,9 @@ function atLaunch(file, seen = new Set()) {
 const viewport = app ? "width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover" : "width=device-width, initial-scale=1, viewport-fit=cover";
 const page = readFileSync(join(here, "pair.html"), "utf8").replace("__JS__", named(".js")).replace("__CSS__", named(".css")).replace(/(<meta name="viewport" content=")[^"]*/, `$1${viewport}`);
 writeFileSync(join(out, app ? "index.html" : "pair.html"), page);
+// How new the app's own copy is: a signed page from the relay replaces it only if newer
+// (`publish-app.mjs`, `mobile/src-tauri/src/page.rs`).
+if (app) writeFileSync(join(out, "manifest.json"), JSON.stringify({ seq: Date.now() }));
 
 const strays = Object.keys(result.metafile.inputs).filter((input) => input.startsWith("../") && !SHARED.some((allowed) => allowed.test(input)));
 if (strays.length) throw new Error(`The phone page may not be built from: ${strays.join(", ")}`);

@@ -22,9 +22,13 @@ serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 # Requests to a computer on the local network or the tailnet, from native code: a page in the app
 # would meet CORS, mixed content and the platforms' rules for plain http.
-reqwest = { version = "0.12", default-features = false, features = ["stream"] }
+reqwest = { version = "0.12", default-features = false, features = ["stream", "rustls-tls"] }
 futures-util = "0.3"
 tokio = { version = "1", features = ["macros", "rt", "time"] }
+# The page published on the relay is taken only with its signature (`src/page.rs`).
+ed25519-dalek = { version = "2", default-features = false, features = ["std"] }
+sha2 = "0.10"
+base64 = "0.22"
 
 # The camera, to scan the code on the computer. Phones only.
 [target.'cfg(any(target_os = "ios", target_os = "android"))'.dependencies]
@@ -32,4 +36,5 @@ tauri-plugin-barcode-scanner = "2"
 tauri-plugin-oya = { path = "../plugin" }
 
 [dev-dependencies]
+ed25519-dalek = { version = "2", default-features = false, features = ["std", "fast"] }
 tokio = { version = "1", features = ["macros", "rt-multi-thread", "net", "io-util", "time"] }
