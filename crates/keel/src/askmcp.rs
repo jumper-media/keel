@@ -323,6 +323,7 @@ pub async fn ask(lane: Option<&str>, args: &Value) -> Result<String, String> {
         session_id: lane.map(|l| format!("lane:{l}")).unwrap_or_default(),
         reason: String::new(),
         subagent: false,
+        ..Default::default()
     };
     let (tx, rx) = tokio::sync::oneshot::channel();
     waiters()

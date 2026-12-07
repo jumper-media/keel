@@ -467,6 +467,24 @@ pub async fn control(
 }
 
 type Tx = mpsc::Sender<Result<Said, Infallible>>;
+
+/// A runtime's own question as a card a second screen can list: the fields the helper sends
+/// (`Requests.ask`), filed under the lane the turn runs in whatever the helper said.
+fn asked(lane: &str, data: &Value) -> crate::approve::Pending {
+    let text = |key: &str| data[key].as_str().unwrap_or_default().to_string();
+    crate::approve::Pending {
+        id: text("id"),
+        lane: lane.into(),
+        tool: text("tool"),
+        command: text("command"),
+        input: data["input"].clone(),
+        session_id: text("session_id"),
+        provider: text("provider"),
+        kind: text("kind"),
+        choices: data["choices"].clone(),
+        ..Default::default()
+    }
+}
 async fn emit(tx: &Tx, name: &'static str, data: Value) {
     let _ = tx
         .send(Ok(Said(
@@ -819,8 +837,14 @@ async fn run(state: Arc<AppState>, q: ChatQuery, tx: &Tx) -> Result<(), String> 
                 )
                 .await;
             }
-            "request" => emit(tx, "request", data).await,
-            "resolved" => emit(tx, "resolved", data).await,
+            "request" => {
+                crate::approve::share(asked(lane, &data));
+                emit(tx, "request", data).await
+            }
+            "resolved" => {
+                crate::approve::unshare(lane, data["id"].as_str());
+                emit(tx, "resolved", data).await
+            }
             "capabilities" => emit(tx, "capabilities", data).await,
             "fatal" => {
                 if !state.was_interrupted(lane, token) {
@@ -833,6 +857,8 @@ async fn run(state: Arc<AppState>, q: ChatQuery, tx: &Tx) -> Result<(), String> 
         }
     }
     *r.output.locked() = None;
+    // A runtime that ended took its questions with it, whether or not it said each one ended.
+    crate::approve::unshare(lane, None);
     state.finished(lane, token);
     let stopped = state.was_interrupted(lane, token) || code == -1;
     if stopped {

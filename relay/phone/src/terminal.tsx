@@ -7,6 +7,7 @@ import type { Controller, LaneInfo } from "./controller";
 import { Spinner } from "./icons";
 import { plain } from "./glyphs";
 import { Keys } from "./keys";
+import { settle } from "./settle";
 
 /** The size text is drawn at, in CSS pixels: the smallest that reads comfortably on a phone. */
 const FONT_PX = 13;
@@ -17,9 +18,6 @@ const SETTLE_MS = 150;
 /** Never asked for: a terminal too small to draw a prompt in. */
 const FEWEST = { cols: 20, rows: 6 };
 const CTRL_MASK = 0x1f;
-/** How long the terminal must be quiet before it is shown, and the longest it is kept back. */
-const QUIET_MS = 260;
-const SETTLE_CEILING_MS = 2500;
 /** The terminal's font: one every iPhone and Android has, so what is measured is what is drawn. */
 const FONT = "Menlo, ui-monospace, SFMono-Regular, monospace";
 /** Characters measured at once, to average out rounding. */
@@ -163,12 +161,10 @@ export default function TerminalPane({ app, lane, online }: { app: Controller; l
     field?.addEventListener("blur", blurred);
     // The terminal is sized to this screen, and again whenever the room changes.
     let asked = "";
-    let settle: ReturnType<typeof setTimeout> | undefined;
+    let resizing: ReturnType<typeof setTimeout> | undefined;
     const fit = () => {
-      clearTimeout(settle);
-      clearTimeout(quiet);
-      clearTimeout(ceiling);
-      settle = setTimeout(() => {
+      clearTimeout(resizing);
+      resizing = setTimeout(() => {
         const grid = frame.current && gridFor(frame.current, xterm);
         if (!grid || `${grid.cols}x${grid.rows}` === asked) return;
         asked = `${grid.cols}x${grid.rows}`;
@@ -183,12 +179,7 @@ export default function TerminalPane({ app, lane, online }: { app: Controller; l
     setSettled(false);
     // Decoded as a stream, so a character split across two chunks is still one character.
     const decoder = new TextDecoder();
-    let quiet: ReturnType<typeof setTimeout> | undefined;
-    const ceiling = setTimeout(() => setSettled(true), SETTLE_CEILING_MS);
-    const settling = () => {
-      clearTimeout(quiet);
-      quiet = setTimeout(() => (xterm.scrollToBottom(), setSettled(true)), QUIET_MS);
-    };
+    const shown = settle(() => (xterm.scrollToBottom(), setSettled(true)));
     const stop = app.watch(
       `/api/term/watch?lane=${encodeURIComponent(lane.id)}`,
       (event) => {
@@ -197,10 +188,10 @@ export default function TerminalPane({ app, lane, online }: { app: Controller; l
           xterm.resize(size.cols, size.rows);
           setState("live");
           fit();
-          settling();
+          shown.resize();
         } else if (event.event === "reset") xterm.reset();
-        else if (event.event === "out") (xterm.write(plain(decoder.decode(bytes(event.data), { stream: true }))), settling());
-        else if (event.event === "ended") (setState("ended"), setSettled(true));
+        else if (event.event === "out") (xterm.write(plain(decoder.decode(bytes(event.data), { stream: true }))), shown.output());
+        else if (event.event === "ended") (setState("ended"), shown.stop());
       },
       (reason) => {
         setWhy(reason ?? "");
@@ -209,7 +200,8 @@ export default function TerminalPane({ app, lane, online }: { app: Controller; l
     );
     return () => {
       stop();
-      clearTimeout(settle);
+      shown.stop();
+      clearTimeout(resizing);
       view?.removeEventListener("resize", covered);
       field?.removeEventListener("blur", blurred);
       sized?.disconnect();

@@ -68,7 +68,7 @@ pub struct HookInput {
     pub asked: bool,
 }
 
-#[derive(Serialize, Clone)]
+#[derive(Serialize, Clone, Default)]
 pub struct Pending {
     pub id: String,
     /// The window this belongs to, when Keel knew it — the hook is told on its command line.
@@ -96,6 +96,16 @@ pub struct Pending {
     /// Asked by a subagent the lane's turn started, whose own steps the turn never shows.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub subagent: bool,
+    /// The agent whose own runtime asked (`claude-sdk`, `codex`): its answer goes back through
+    /// `/api/chat/control`, not [`answer`]. Empty for a card the hook or Keel asked.
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub provider: String,
+    /// `permission`, `question` or `elicitation`, as the runtime said it.
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub kind: String,
+    /// The runtime's own choices, with the values its agent expects back.
+    #[serde(skip_serializing_if = "serde_json::Value::is_null")]
+    pub choices: serde_json::Value,
 }
 
 #[derive(Deserialize)]
@@ -238,6 +248,40 @@ pub(crate) fn enqueue(pending: Pending) {
     crate::notify::card(Some(&pending.lane), None);
     open_cards().locked().push(pending.clone());
     queue().locked().push(pending);
+}
+
+/// A card an agent's own runtime asked in a chat lane (Codex's file changes and commands it
+/// asks about itself, any agent's questions) is drawn from the chat stream, which only a screen
+/// with that lane open is reading. Listed here as well, so a phone's lane list says the lane needs
+/// it and the phone is notified, as for the hook's cards. Not put on [`queue`]: the window draws
+/// these from the stream already, and twice would be one card answered and one left behind.
+pub(crate) fn share(pending: Pending) {
+    let lane = pending.lane.clone();
+    crate::notify::card(Some(&lane), None);
+    {
+        let mut open = open_cards().locked();
+        open.retain(|p| p.id != pending.id);
+        open.push(pending);
+    }
+    crate::events::emit("pending", None, serde_json::json!({ "lane": lane }));
+}
+
+/// The runtime's card was answered or cancelled. Every one still listed for `lane` goes when
+/// `id` is `None`: a runtime that ended takes its questions with it, said or not.
+pub(crate) fn unshare(lane: &str, id: Option<&str>) {
+    let gone: Vec<String> = {
+        let mut open = open_cards().locked();
+        let (gone, kept) = std::mem::take(&mut *open)
+            .into_iter()
+            .partition(|p: &Pending| {
+                !p.provider.is_empty() && p.lane == lane && id.is_none_or(|id| p.id == id)
+            });
+        *open = kept;
+        gone.into_iter().map(|p| p.id).collect()
+    };
+    for id in gone {
+        crate::events::emit("pending", None, serde_json::json!({ "withdrawn": id }));
+    }
 }
 
 #[derive(Deserialize)]
@@ -941,6 +985,7 @@ async fn decide(
             String::new()
         },
         subagent,
+        ..Default::default()
     };
 
     let (tx, rx) = tokio::sync::oneshot::channel();
@@ -1484,6 +1529,7 @@ pub async fn choose_browser(lane: &str, session: &str, oya: &str) -> Option<Stri
         session_id: session.into(),
         reason: String::new(),
         subagent: false,
+        ..Default::default()
     };
     let (tx, rx) = tokio::sync::oneshot::channel();
     waiters().locked().insert(id.clone(), (tx, lane.into()));
@@ -1565,6 +1611,7 @@ async fn plan_request(hook: &HookInput, plan: String) -> Decision {
         session_id: hook.session_id.clone(),
         reason: String::new(),
         subagent: false,
+        ..Default::default()
     };
 
     let (tx, rx) = tokio::sync::oneshot::channel();
@@ -1943,6 +1990,7 @@ pub(crate) mod tests {
             session_id: String::new(),
             reason: String::new(),
             subagent: false,
+            ..Default::default()
         }
     }
 
@@ -1978,6 +2026,62 @@ pub(crate) mod tests {
             open(ask()).await.0.is_empty(),
             "an ended wait left its card"
         );
+    }
+
+    /// A Codex or Claude runtime's own question is drawn by the window from the chat stream, so a
+    /// phone not reading that stream never knew the lane needed it. Shared, it is listed for the
+    /// phone with what the phone answers it by, and never put where the window polls.
+    #[tokio::test]
+    async fn a_runtime_question_is_listed_for_a_phone_until_it_ends() {
+        let lane = "runtime-cards-lane";
+        let ids = |cards: Json<Vec<Pending>>| cards.0.into_iter().map(|p| p.id).collect::<Vec<_>>();
+        let ask = || {
+            Query(OpenQuery {
+                lane: Some(lane.into()),
+            })
+        };
+        let asked = |id: &str| Pending {
+            id: id.into(),
+            lane: lane.into(),
+            tool: "File changes".into(),
+            provider: "codex".into(),
+            kind: "permission".into(),
+            choices: serde_json::json!([{ "label": "Allow once", "value": "accept" }]),
+            ..Default::default()
+        };
+        share(asked("codex-1"));
+        share(asked("codex-2"));
+        let listed = open(ask()).await.0;
+        assert_eq!(
+            listed.iter().map(|p| p.id.as_str()).collect::<Vec<_>>(),
+            ["codex-1", "codex-2"]
+        );
+        let shown = serde_json::to_value(&listed[0]).unwrap();
+        assert_eq!(
+            shown["provider"], "codex",
+            "the phone answers through the runtime by this"
+        );
+        assert_eq!(shown["choices"][0]["value"], "accept");
+        assert!(
+            !queue().locked().iter().any(|p| p.lane == lane),
+            "the window would draw it twice"
+        );
+        unshare(lane, Some("codex-1"));
+        assert_eq!(
+            ids(open(ask()).await),
+            ["codex-2"],
+            "an answered one stayed"
+        );
+        // A hook's card in the same lane is not the runtime's to take when it ends.
+        enqueue(card("hook-1", lane));
+        let hook = Withdraw("hook-1".into());
+        unshare(lane, None);
+        assert_eq!(
+            ids(open(ask()).await),
+            ["hook-1"],
+            "the runtime's end left one, or took the hook's"
+        );
+        drop(hook);
     }
 
     /// A disconnected question cannot accept an answer merely because its sender was queued.
@@ -2389,6 +2493,7 @@ pub(crate) mod tests {
             session_id: "K2".into(),
             reason: String::new(),
             subagent: false,
+            ..Default::default()
         });
         drop(Withdraw(id.clone()));
         assert!(
@@ -3072,6 +3177,7 @@ pub(crate) mod tests {
             session_id: "s-new".into(),
             reason: String::new(),
             subagent: false,
+            ..Default::default()
         });
         let other = poll(Query(PollQuery {
             session: None,
@@ -3108,6 +3214,7 @@ pub(crate) mod tests {
             session_id: "s-other".into(),
             reason: String::new(),
             subagent: false,
+            ..Default::default()
         });
         q.lock().unwrap().push(Pending {
             id: "2".into(),
@@ -3119,6 +3226,7 @@ pub(crate) mod tests {
             session_id: String::new(),
             reason: String::new(),
             subagent: false,
+            ..Default::default()
         });
         let got = poll(Query(PollQuery {
             session: None,
@@ -3154,6 +3262,7 @@ pub(crate) mod tests {
             session_id: session.into(),
             reason: String::new(),
             subagent: false,
+            ..Default::default()
         }
     }
 
