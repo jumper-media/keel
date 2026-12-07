@@ -73,6 +73,8 @@ impl Workflow<'_> {
             "cargo clippy",
             "go test",
             "pytest",
+            // Python's own runner: `python3 -m unittest discover`, as oyafactory.com's site gate is.
+            "-m unittest",
             "make check",
             "make test",
             "vitest",
@@ -423,6 +425,19 @@ mod tests {
             ),
         ]);
         assert!(ids(&ctx).is_empty(), "{:?}", ids(&ctx));
+    }
+
+    /// `python3 -m unittest` is a gate as much as pytest is: oyafactory.com's deploy waited on it
+    /// in a `check` job and still failed `scan --strict` as ungated.
+    #[test]
+    fn python_unittest_gates_a_deploy() {
+        let workflow = "name: site\non:\n  push:\n    branches: [main]\npermissions:\n  contents: read\nconcurrency:\n  group: site\njobs:\n  check:\n    runs-on: ubuntu-latest\n    timeout-minutes: 10\n    steps:\n      - name: Site checks\n        run: python3 -B -m unittest discover -s website/tests\n  deploy:\n    needs: check\n    runs-on: ubuntu-latest\n    timeout-minutes: 10\n    steps:\n      - uses: cloudflare/wrangler-action@953926a2e2182532811c01a25e53647d93bf07c0 # v4.1.3\n        with:\n          command: pages deploy public\n";
+        let (_d, ctx) = fixture(&[(".github/workflows/site.yml", workflow)]);
+        assert!(
+            !ids(&ctx).contains(&"ci/deploy-not-gated"),
+            "{:?}",
+            ids(&ctx)
+        );
     }
 
     /// This repository's own release workflow builds a Mac app and publishes it; a comment saying
