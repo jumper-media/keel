@@ -11,6 +11,7 @@ import { ProjectTrust } from "./settings/ProjectTrust";
 import { QuickCommands } from "./settings/QuickCommands";
 import { Devices } from "./settings/Devices";
 import { AccountTeams } from "./settings/AccountTeams";
+import { AccountSection } from "./settings/AccountSection";
 import { SettingsLayout } from "./settings/SettingsLayout";
 import { useProjectConnection } from "./settings/connection";
 import "./settings/Settings.css";
@@ -29,6 +30,7 @@ export function Settings() {
       <button onClick={() => useStore.setState({ settings: false })}>Done</button>
     </header>
     <SettingsLayout
+      account={<AccountSection />}
       trust={<><ProjectTrust key={project ?? "no-project"} project={project} name={name} endpoint={endpoint} error={connection.error} retry={connection.retry} /><QuickCommands key={`quick-${project ?? ""}`} project={project} /></>}
       preferences={<><AppearanceSetting /><NotificationSetting /><InterfaceSetting applyToLane /><BrowserPreference /><PrivacySetting /></>}
       devices={<Devices />}

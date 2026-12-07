@@ -51,7 +51,7 @@ export function useTeam(): [TeamState, TeamActions] {
       const answer = await get<Teams>(endpoint, "/api/account/team");
       if (live) setTeams(answer);
     })().catch((e) => { if (live) setError(message(e)); });
-    // Signing in happens in Devices, on this same page: look again when the window comes back.
+    // Signing in happens in Account, on this same page: look again when the window comes back.
     const again = () => setAttempt((n) => n + 1);
     window.addEventListener("focus", again);
     return () => { live = false; window.removeEventListener("focus", again); };

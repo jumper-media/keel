@@ -4,6 +4,7 @@
 import { env, SELF } from "cloudflare:test";
 import { describe, expect, it } from "vitest";
 import { hmac } from "../src/crypto";
+import { setInstallation } from "../src/teams";
 
 const ORIGIN = "https://oyafactory.test";
 const STATE = "ab".repeat(32);
@@ -87,6 +88,22 @@ describe("setting up a team", () => {
     expect(page).not.toMatch(/value="901" checked/);
   });
 
+  it("adds the repositories picked on GitHub without a second save", async () => {
+    const admin = await signIn(7104);
+    await post("/api/team/create", admin, { name: "Auto" });
+    await hook("installation", { action: "created", installation: { id: 4 }, sender: { id: 7104 } });
+    await installed(admin, 4);
+    const id = (await env.DB.prepare("SELECT teams.id FROM teams JOIN accounts ON accounts.id = teams.admin_account WHERE accounts.github_id = 7104").first<{ id: string }>())!.id;
+    const saved = async () => (await env.DB.prepare("SELECT repo_id FROM team_repos WHERE team_id = ? ORDER BY repo_id").bind(id).all<{ repo_id: number }>()).results.map((r) => r.repo_id);
+    // Storage is shared across this file and a repository belongs to one team: acme/app (900) is
+    // already another team's, so it stays there, and acme/site (901) joins this one.
+    expect(await saved()).toEqual([901]);
+    // One added on GitHub later joins as well.
+    await hook("installation_repositories", { action: "added", installation: { id: 4 }, repositories_added: [{ id: 902, full_name: "acme/docs" }] });
+    expect(await saved()).toEqual([901, 902]);
+    await env.DB.prepare("DELETE FROM team_repos WHERE team_id = ?").bind(id).run();
+  });
+
   it("refuses an installation on someone else's account", async () => {
     const admin = await signIn(7101);
     await post("/api/team/create", admin, { name: "Other" });
@@ -104,9 +121,9 @@ describe("setting up a team", () => {
 
   it("drops the repositories chosen under an installation another one replaces", async () => {
     const admin = await team();
-    await hook("installation", { action: "created", installation: { id: 2 }, sender: { id: 7001 } });
-    await installed(admin, 2);
     const id = (await env.DB.prepare("SELECT teams.id FROM teams JOIN accounts ON accounts.id = teams.admin_account WHERE accounts.github_id = 7001").first<{ id: string }>())!.id;
+    // Directly, since the return from GitHub then adds what the new installation reaches.
+    await setInstallation(env, id, 2);
     expect(await env.DB.prepare("SELECT 1 FROM team_repos WHERE team_id = ?").bind(id).first()).toBeNull();
   });
 

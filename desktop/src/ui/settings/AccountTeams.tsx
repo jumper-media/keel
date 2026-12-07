@@ -1,5 +1,5 @@
 // Settings › Teams: the Oya Factory teams this account is on, and joining one with the code an
-// admin made. Signing in is in Devices, on this same page, so a signed-out section points there.
+// admin made. Signing in is in Account, on this same page, so a signed-out section points there.
 import { useState } from "react";
 import { Banner } from "../kit";
 import { joinedLine, useTeam, type TeamActions, type TeamState } from "../../accountTeams";
@@ -10,9 +10,9 @@ export function AccountTeams() {
   return <AccountTeamsView state={state} actions={actions} />;
 }
 
-/** Move to Devices, where signing in is. */
-function toDevices() {
-  const heading = document.getElementById("settings-devices");
+/** Move to Account, where signing in is. */
+function toAccount() {
+  const heading = document.getElementById("settings-account");
   heading?.focus({ preventScroll: true });
   heading?.scrollIntoView({ block: "start" });
 }
@@ -24,7 +24,7 @@ export function AccountTeamsView({ state, actions }: { state: TeamState; actions
   if (!teams) return <p className="muted">Checking…</p>;
   if (teams.state === "signed-out") return <div className="account-teams">
     <p className="muted">To join a team, sign in with GitHub first.</p>
-    <button onClick={toDevices}>Go to Devices</button>
+    <button className="primary" onClick={toAccount}>Sign in with GitHub</button>
   </div>;
   return <div className="account-teams">
     {teams.state === "unreachable" && <Banner tone="warn">oyafactory.com didn’t answer, so your teams can’t be listed. You can still join one.</Banner>}

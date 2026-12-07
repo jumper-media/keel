@@ -11,10 +11,10 @@ it("says it is checking before the gateway answers", () => {
   expect(draw({})).toContain("Checking…");
 });
 
-it("sends someone signed out to Devices instead of offering a code that can't work", () => {
+it("sends someone signed out to sign in instead of offering a code that can't work", () => {
   const html = draw({ teams: { state: "signed-out" } });
   expect(html).toContain("sign in with GitHub first");
-  expect(html).toContain("Go to Devices");
+  expect(html).toContain("Sign in with GitHub");
   expect(html).not.toContain("Invitation code");
 });
 

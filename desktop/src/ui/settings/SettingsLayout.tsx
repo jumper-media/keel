@@ -4,11 +4,11 @@ import { Icon } from "../icons";
 import { SETTINGS_DESTINATIONS } from "./constants";
 import { takeWanted, type Destination } from "./open";
 
-interface Props { trust: ReactNode; preferences: ReactNode; devices: ReactNode; teams: ReactNode; claude: ReactNode; updates: ReactNode }
+interface Props { account: ReactNode; trust: ReactNode; preferences: ReactNode; devices: ReactNode; teams: ReactNode; claude: ReactNode; updates: ReactNode }
 
 /** Focus labelled destinations without replacing controls, losing drafts, or stopping login streams. */
-export function SettingsLayout({ trust, preferences, devices, teams, claude, updates }: Props) {
-  const [selected, setSelected] = useState<Destination>("trust");
+export function SettingsLayout({ account, trust, preferences, devices, teams, claude, updates }: Props) {
+  const [selected, setSelected] = useState<Destination>("account");
   function jump(id: Destination) {
     setSelected(id);
     const heading = document.getElementById(`settings-${id}`);
@@ -27,6 +27,9 @@ export function SettingsLayout({ trust, preferences, devices, teams, claude, upd
       <p>Project trust stays with this project. Preferences apply on this device.</p>
     </nav>
     <div className="settings-body settings-content">
+      <section className="settings-group" aria-labelledby="settings-account">
+        <GroupHeading id="account" title="Account" detail="Your Oya Factory account, signed in with GitHub. Teams and 4G use it." />{account}
+      </section>
       <div className="settings-group settings-project-group">{trust}</div>
       <section className="settings-group" aria-labelledby="settings-preferences">
         <GroupHeading id="preferences" title="Preferences" detail="Make Oya Factory feel like your workspace." />{preferences}

@@ -60,6 +60,10 @@ export const installed: Who = async (request, env, who) => {
   const own = found.account.type === "User" && found.account.id === who.github_id;
   if (own || sender === who.github_id) {
     await teams.setInstallation(env, team.id, id);
+    // The repositories picked on GitHub join the team now; unticking one is the exception. If
+    // GitHub doesn't answer they are still listed on the page, unticked, to save by hand.
+    const reached = await app.repositories(env, id).catch(() => []);
+    if (reached.length) await teams.addRepos(env, team.id, reached.map((r) => ({ repo_id: r.id, full_name: r.full_name })));
     return redirect("/account#team");
   }
   const looks = Number(url.searchParams.get("look")) || 0;
@@ -136,6 +140,7 @@ interface Hook {
   installation?: { id?: number };
   sender?: { id?: number };
   repositories_removed?: { id: number }[];
+  repositories_added?: { id: number; full_name: string }[];
   repository?: { id: number; full_name: string };
   pull_request?: { user: { id: number }; head: { sha: string } };
 }
@@ -155,6 +160,12 @@ export async function webhook(request: Request, env: Env): Promise<Response> {
   }
   if (event === "installation_repositories" && hook.action === "removed") {
     await teams.dropRepos(env, installation, (hook.repositories_removed ?? []).map((r) => r.id));
+    return json({ result: "noted" });
+  }
+  // A repository added to the installation on GitHub joins the team that has it, as at install.
+  if (event === "installation_repositories" && hook.action === "added") {
+    const team = await teams.byInstallation(env, installation);
+    if (team) await teams.addRepos(env, team.id, (hook.repositories_added ?? []).map((r) => ({ repo_id: r.id, full_name: r.full_name })));
     return json({ result: "noted" });
   }
   if (event !== "pull_request" || !MOVED.has(hook.action ?? "") || !hook.repository || !hook.pull_request) return json({ result: "ignored" });

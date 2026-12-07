@@ -68,7 +68,7 @@ export const BILLING = "https://oyafactory.com/account";
 export type AccountAction = "sign-in" | "cancel" | "sign-out" | "billing" | "check";
 export interface AccountLine { text: string; tone: "muted" | "warn" | "error"; actions: AccountAction[] }
 
-const SIGN_IN_FAILED: Record<NonNullable<Account["error"]>, string> = {
+export const SIGN_IN_FAILED: Record<NonNullable<Account["error"]>, string> = {
   "timed-out": "Sign-in wasn’t finished in 5 minutes. Nothing changed.",
   mismatch: "Sign-in failed: the reply from oyafactory.com didn’t match this request. Try again.",
   failed: "Sign-in failed. Check this computer’s internet connection and try again.",
@@ -198,6 +198,28 @@ function useGateway(attempt: number) {
     return () => { live = false; };
   }, [attempt]);
   return { ep, view, setView, error };
+}
+
+/** The account alone, for Settings › Account: signing in is for teams as well as 4G, so it must
+ *  not hide behind the 4G choice. The same gateway calls Devices makes. */
+export function useAccount(): { account?: Account; error?: string; busy: boolean; signIn(): void; cancel(): void; signOut(): void } {
+  const { ep, view, setView, error } = useGateway(0);
+  const [busy, setBusy] = useState(false);
+  const [failed, setFailed] = useState<string>();
+  const run = (method: "post" | "del", path: string) => {
+    if (!ep) return;
+    setBusy(true); setFailed(undefined);
+    const call = method === "post" ? post<GatewayView>(ep, path) : del<GatewayView>(ep, path);
+    void call.then(setView, (e) => setFailed(message(e))).finally(() => setBusy(false));
+  };
+  return {
+    account: view?.account ?? undefined,
+    error: error ?? failed,
+    busy,
+    signIn: () => run("post", "/api/account/sign-in"),
+    cancel: () => run("del", "/api/account/sign-in"),
+    signOut: () => run("del", "/api/account"),
+  };
 }
 
 /** Counts a code down, and says when it ran out. */

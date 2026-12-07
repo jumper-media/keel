@@ -35,6 +35,9 @@ const ALPHABET = "0123456789ABCDEFGHJKMNPQRSTVWXYZ";
 const CODE_CHARS = 16;
 const GROUP = 4;
 
+/** The team an installation belongs to, if any. */
+export const byInstallation = (env: Env, installation: number) => env.DB.prepare("SELECT * FROM teams WHERE installation_id = ?").bind(installation).first<Team>();
+
 export const byAdmin = (env: Env, account: string) => env.DB.prepare("SELECT * FROM teams WHERE admin_account = ?").bind(account).first<Team>();
 
 export async function create(env: Env, admin: string, name: string): Promise<void> {
@@ -73,6 +76,11 @@ export const dropRepos = (env: Env, installation: number, ids: number[]) =>
 
 export const repos = async (env: Env, team: string) =>
   (await env.DB.prepare("SELECT repo_id, full_name FROM team_repos WHERE team_id = ? ORDER BY full_name").bind(team).all<TeamRepo>()).results;
+
+/** Add `found` to the team's repositories, keeping the ones it has and any another team already
+ *  has: what the admin picked on GitHub is what they meant, so it needs no second save here. */
+export const addRepos = (env: Env, team: string, found: TeamRepo[]) =>
+  env.DB.batch(found.map((r) => env.DB.prepare("INSERT INTO team_repos (repo_id, team_id, full_name) VALUES (?, ?, ?) ON CONFLICT(repo_id) DO NOTHING").bind(r.repo_id, team, r.full_name)));
 
 /** Set the team's repositories to exactly `chosen`, leaving any another team already has. */
 export async function setRepos(env: Env, team: string, chosen: TeamRepo[]): Promise<void> {
