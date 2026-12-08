@@ -1,3 +1,8 @@
+# jumper-media's copy of the published action (OyadotAI/keel-releases/review, review-v14), used
+# while the OyadotAI org cannot be reached from other orgs' runners. It differs in three places:
+# the binary comes from this fork's review-v14 release, it is checked by sha256, and the
+# report's icon is read from this fork. Use as jumper-media/keel/packaging/action/review@<sha>.
+#
 # Keel review: one focused reviewer inspects a pull request and posts one comment.
 #
 # Published to OyadotAI/keel-releases at `review/action.yml` by release.yml, so it is used as
@@ -38,7 +43,7 @@ inputs:
   version:
     # Written in by release.yml, so a pin by SHA runs the same release a pin by tag does.
     description: The Keel release to run. Defaults to the release this action was published with.
-    default: "__KEEL_VERSION__"
+    default: "review-v14"
   claude-version:
     description: The Claude Code version to install.
     default: "2.1.304"
@@ -72,7 +77,10 @@ runs:
         esac
         dir="$RUNNER_TEMP/keel-bin"
         mkdir -p "$dir"
-        gh release download "$VERSION" -R OyadotAI/keel-releases -p keel-linux-x64.tar.gz -D "$dir" --clobber
+        # OyadotAI/keel-releases is unreachable from other orgs' runners, so the same release's
+        # binary is kept as an asset on this fork and checked by hash.
+        gh release download "$VERSION" -R jumper-media/keel -p keel-linux-x64.tar.gz -D "$dir" --clobber
+        echo "2f3a612e16a5a5819239fbdc5bf13b2bed9b5146485c05ee77e19f387f5af2a4  $dir/keel-linux-x64.tar.gz" | sha256sum -c -
         tar -xzf "$dir/keel-linux-x64.tar.gz" -C "$dir"
         echo "$dir" >> "$GITHUB_PATH"
         npm install -g --silent "@anthropic-ai/claude-code@$CLAUDE_VERSION"
@@ -171,6 +179,9 @@ runs:
         ACTIONS: ${{ runner.temp }}/keel-review-thread-actions.json
       run: |
         set -uo pipefail
+        # The report's icon is loaded from OyadotAI/keel, which answers 404 to the
+        # public for now, so it is read from this org's fork of that repository instead.
+        if [ -f "$OUT" ]; then sed -i 's#raw.githubusercontent.com/OyadotAI/keel/#raw.githubusercontent.com/jumper-media/keel/#g' "$OUT"; fi
         # GitHub's API returns the odd 502/503; a review must not turn red over one.
         gh() { local i; for i in 1 2 3 4; do command gh "$@" && return 0; [ $i = 4 ] && return 1; sleep $((i * 5)); done; }
         # Posting is what people see, but the verdict is decided already: a post that still
