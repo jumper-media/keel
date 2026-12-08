@@ -443,6 +443,23 @@ fn a_synthetic_failure_is_a_failure_and_history_on_replay() {
     assert!(!frames.iter().any(|f| matches!(f.op, Op::Text { .. })));
 }
 
+/// Claude Code's own reply to a command — `/goal` says "Goal set: …", measured on 2.1.339 —
+/// carries no error, so it is a note in the conversation and never a failure.
+#[test]
+fn a_synthetic_reply_with_no_error_is_a_note_not_a_failure() {
+    let rec = json!({"type": "assistant",
+        "message": {"id": "m", "model": "<synthetic>", "content": [{"type": "text", "text": "Goal set: say hi"}]}})
+    .to_string();
+    let mut d = Decoder::new(Provider::Claude, Source::Chat);
+    let frames = d.feed(&rec, None, Instant::now());
+    assert!(!frames.iter().any(|f| matches!(f.op, Op::Failure { .. })));
+    assert!(
+        frames
+            .iter()
+            .any(|f| matches!(&f.op, Op::Notice { text } if text == "Goal set: say hi"))
+    );
+}
+
 /// A line that is not JSON is kept, marked, and counted against nothing else.
 #[test]
 fn an_unreadable_line_is_raw_and_marked() {

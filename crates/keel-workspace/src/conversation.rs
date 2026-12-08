@@ -793,7 +793,12 @@ impl Decoder {
         out: &mut Vec<Frame>,
     ) {
         if let Some((kind, message, resets_at)) = classify(r) {
-            self.failure(out, &kind, message, resets_at);
+            if kind == NOTE {
+                self.flush_into(out);
+                self.push(out, Op::Notice { text: message });
+            } else {
+                self.failure(out, &kind, message, resets_at);
+            }
             return;
         }
         let message = &r["message"];
@@ -1355,6 +1360,9 @@ fn usage(t: &Tokens, cost: Option<f64>, ms: Option<u64>, complete: bool) -> Op {
     }
 }
 
+/// The kind `classify` gives a message Claude Code wrote itself that reports no error.
+const NOTE: &str = "note";
+
 /// A failure Claude Code generated about itself — `model: "<synthetic>"`, or flagged as an API
 /// error — as `(kind, message, resets_at)`. Rendered as the agent's own prose before, which is how
 /// "Not logged in · Please run /login" arrived looking like a remark.
@@ -1365,6 +1373,10 @@ fn classify(r: &Value) -> Option<(String, String, Option<f64>)> {
     if !synthetic && !flagged && error.is_none() {
         return None;
     }
+    // Claude Code writes its own replies to commands this way too — `/goal` answers
+    // "Goal set: <the goal>" with no error — and drawing one as a failure showed the person's
+    // own words as an error and reported them. Unmarked, it is a note in the conversation.
+    let note = synthetic && !flagged && error.is_none();
     let said = r["message"]["content"]
         .as_array()
         .into_iter()
@@ -1382,6 +1394,9 @@ fn classify(r: &Value) -> Option<(String, String, Option<f64>)> {
             said.clone()
         }
     };
+    if note {
+        return (!said.is_empty()).then(|| (NOTE.to_string(), said, None));
+    }
     Some(match error {
         Some(e @ ("authentication_failed" | "oauth_org_not_allowed")) => {
             (e.to_string(), or("Claude Code is not logged in."), None)
