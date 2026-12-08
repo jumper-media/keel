@@ -112,9 +112,9 @@ export function createLaneNames(d: Dependencies) {
     if (!l) return true;
     if (l.naming?.legacy !== undefined) { await register(lid, true); l = d.read().lanes[lid]; }
     if (!l) return true;
-    if (unboundName(l)) {
-      d.lane(lid, { nameError: "Start this conversation before closing so its name can be saved in History." }); return false;
-    }
+    // A conversation that never started has no History entry to carry its name, so closing it
+    // loses nothing worth keeping the person here for: refusing made ✕ (and closing the project) do nothing.
+    if (unboundName(l)) return true;
     const id = key(l);
     let job = saves.get(id);
     if (l.naming?.pending !== undefined && !l.nameSaving) job = rename(lid, l.naming.pending, l.naming.pendingLegacy);
@@ -127,9 +127,7 @@ export function createLaneNames(d: Dependencies) {
     l = d.read().lanes[lid];
     if (l?.naming?.source === "pending") {
       await register(lid, true); l = d.read().lanes[lid];
-      if (l?.naming?.source === "pending") {
-        d.lane(lid, { nameError: l.nameError ?? "Start this conversation before closing so its name can be saved in History." }); return false;
-      }
+      if (l?.naming?.source === "pending") return true;
     }
     return l?.naming?.pending === undefined;
   }

@@ -101,15 +101,18 @@ it("uses provider identity when reading activity metadata with equal session ids
   expect(sessionForLane(model.lanes.lane, list)?.provider).toBe("codex");
 });
 
-it("retains a named Claude lane until its deferred name has a real resumable session", async () => {
+it("closes a named Claude lane whose conversation never started, since History has nothing to name", async () => {
   const { names, model } = fixture("claude"); model.lanes.lane.known = false;
   mocks.post.mockResolvedValue({ ...session("claude", "Early", 1), title_source: "pending" });
   expect(await names.rename("lane", "Early")).toBe(true);
-  expect(await names.flush("lane")).toBe(false);
-  expect(model.lanes.lane.nameError).toContain("Start this conversation");
-  mocks.post.mockResolvedValue(session("claude", "Early", 3));
   expect(await names.flush("lane")).toBe(true);
-  expect(model.lanes.lane.known).toBe(true);
+  expect(model.lanes.lane.nameError).toBeUndefined();
+});
+it.each<Agent>(["codex", "antigravity"])("closes a named %s lane that never got a conversation id", async (provider) => {
+  const { names, model } = fixture(provider); model.lanes.lane.known = false;
+  expect(await names.rename("lane", "Early")).toBe(true);
+  expect(await names.flush("lane")).toBe(true);
+  expect(model.lanes.lane.nameError).toBeUndefined();
 });
 it.each<Agent>(["claude", "codex", "antigravity"])("reconnect never overwrites a later %s terminal rename with stale local intent", async (provider) => {
   const { names, model } = fixture(provider);
