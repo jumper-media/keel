@@ -780,12 +780,28 @@ pub fn finish(root: &Utf8Path, name: &str, message: &str) -> Result<(), String> 
              Switch to “{base}” and finish it there, so the work lands where it came from."
         ));
     }
-    if !git(root, &["status", "--porcelain"])?.is_empty() {
-        return Err(
-            "The project has uncommitted changes. Commit or discard them first, so the \
-                    lane's work is not mixed into them."
-                .into(),
-        );
+    // Tracked changes only. `merge --abort` cannot always rebuild edits that were there before a
+    // conflicted merge, so those must be committed first. An untracked file is safe: git refuses
+    // a merge that would overwrite one before starting, and `--abort` leaves the rest alone — and
+    // a stray `notes.txt` blocking every finish was a refusal with nothing in it worth protecting.
+    let dirty = git(root, &["diff", "--name-only", "HEAD"])?;
+    if !dirty.is_empty() {
+        // Quoted, as every name in Keel's copy is: that is also what telemetry's redaction drops whole.
+        let files: Vec<String> = dirty
+            .lines()
+            .map(|l| format!("\u{201C}{l}\u{201D}"))
+            .collect();
+        let shown = files.iter().take(3).cloned().collect::<Vec<_>>().join(", ");
+        let more = files.len().saturating_sub(3);
+        let more = if more > 0 {
+            format!(" and {more} more")
+        } else {
+            String::new()
+        };
+        return Err(format!(
+            "The project has uncommitted changes ({shown}{more}). Commit or discard them first, \
+             so a conflict while merging can't lose them."
+        ));
     }
     commit_all(&path, message)?;
     let branch = branch_of(name);
@@ -1671,14 +1687,19 @@ link
         let path = Utf8PathBuf::from(&wt.path);
         std::fs::write(path.join("a.txt"), "two\n").unwrap();
 
-        std::fs::write(root.join("b.txt"), "stray\n").unwrap();
-        assert!(
-            finish(&root, "feature", "feature: a").is_err(),
-            "project dirty"
-        );
-        std::fs::remove_file(root.join("b.txt")).unwrap();
+        // An edit to a tracked file refuses, and says which file.
+        std::fs::write(root.join("a.txt"), "mine\n").unwrap();
+        let refused = finish(&root, "feature", "feature: a").unwrap_err();
+        assert!(refused.contains("\u{201C}a.txt\u{201D}"), "{refused}");
+        git(&root, &["checkout", "--", "a.txt"]).unwrap();
 
+        // An untracked file does not: a merge cannot lose it.
+        std::fs::write(root.join("b.txt"), "stray\n").unwrap();
         finish(&root, "feature", "feature: a").unwrap();
+        assert_eq!(
+            std::fs::read_to_string(root.join("b.txt")).unwrap(),
+            "stray\n"
+        );
         assert_eq!(
             std::fs::read_to_string(root.join("a.txt")).unwrap(),
             "two\n"
