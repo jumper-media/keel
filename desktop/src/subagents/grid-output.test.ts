@@ -39,3 +39,10 @@ it("endpoint replacement rejects pending output and cannot schedule another read
   await vi.advanceTimersByTimeAsync(20_000);
   expect(paneOf("scope-grid").outputs.one).toBeUndefined(); expect(request).toHaveBeenCalledOnce(); stop();
 });
+it("asks for an id the grid lists twice only once, which the daemon would refuse", async () => {
+  const request = vi.fn<typeof fetch>(async () => new Response(JSON.stringify({ one: detail, two: detail })));
+  const stop = observeGridOutput("twice", ["one", "two", "one", ""], ep, source, () => true, request);
+  await vi.advanceTimersByTimeAsync(0);
+  expect(JSON.parse(String(request.mock.calls[0][1]?.body)).invocations).toEqual(["one", "two"]);
+  stop();
+});

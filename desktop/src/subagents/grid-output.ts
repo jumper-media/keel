@@ -10,8 +10,15 @@ export interface GridSource { parent: string; agent: string; wt?: string }
 export function outputBatch(ids: string[], cursor: number): string[] {
   return Array.from({ length: Math.min(ids.length, GRID_BATCH) }, (_, index) => ids[(cursor + index) % ids.length]);
 }
+/** The ids the daemon will take: each once and non-empty. A tile held beside its live copy put one
+ *  id in the list twice, and the daemon refuses a batch with a duplicate, so every tile read as
+ *  disconnected and kept retrying. */
+export function readable(ids: string[]): string[] {
+  return [...new Set(ids.filter(Boolean))];
+}
 /** Cleanup aborts observation and revokes late responses without touching providers. */
-export function observeGridOutput(scope: string, ids: string[], ep: Endpoint, source: GridSource, current: () => boolean, request = fetch): () => void {
+export function observeGridOutput(scope: string, selected: string[], ep: Endpoint, source: GridSource, current: () => boolean, request = fetch): () => void {
+  const ids = readable(selected);
   let alive = true, cursor = 0, delay = RETRY_FIRST, retry: ReturnType<typeof setTimeout> | undefined;
   let controller: AbortController | undefined;
   const poll = async () => {
